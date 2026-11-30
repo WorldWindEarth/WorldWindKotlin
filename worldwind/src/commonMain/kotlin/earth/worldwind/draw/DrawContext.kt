@@ -582,8 +582,9 @@ open class DrawContext(val gl: Kgl) {
         }
     }
     /**
-     * Per-terrain-tile composited surface-shape RTT textures, keyed by tile (sector + globe offset),
-     * bounded by [SURFACE_SHAPE_CACHE_BYTES]. Keyed by tile — NOT tile+shapes — so [DrawableSurfaceShape]
+     * Per-terrain-tile composited surface-shape RTT textures, keyed by tile (sector + globe offset) and
+     * batch of shapes in the frame ([surfaceShapeBatch]), bounded by [SURFACE_SHAPE_CACHE_BYTES]. Keyed
+     * by tile and batch — NOT tile+shapes — so [DrawableSurfaceShape]
      * reuses a tile's last fully-composited texture while its shapes reassemble (retain-last-good), avoiding
      * both the base-layer flash on pan and the per-frame hash churn that filled the count-bounded
      * [texturesCache] with 5 MB textures and OOM'd. Releases the GL texture on eviction or in-place replace.
@@ -594,7 +595,15 @@ open class DrawContext(val gl: Kgl) {
         }
     }
 
+    /**
+     * The batches of static surface shapes drawn so far in this pass over the drawable queue; the next
+     * one's place in [surfaceShapeTiles]. A texture of a batch that is gone stays until the cache's
+     * byte budget evicts it.
+     */
+    var surfaceShapeBatch = 0
+
     fun reset() {
+        surfaceShapeBatch = 0
         eyePoint.set(0.0, 0.0, 0.0)
         lightDirection.set(0.0, 0.0, 1.0)
         upDirection.set(0.0, 0.0, 1.0)
@@ -686,7 +695,10 @@ open class DrawContext(val gl: Kgl) {
 
     fun pollDrawable() = drawableQueue?.pollDrawable()
 
-    fun rewindDrawables() { drawableQueue?.rewindDrawables() }
+    fun rewindDrawables() {
+        surfaceShapeBatch = 0
+        drawableQueue?.rewindDrawables()
+    }
 
     fun getDrawableTerrain(index: Int) = drawableTerrain?.getDrawable(index) as DrawableTerrain? ?: error("Invalid index")
 
