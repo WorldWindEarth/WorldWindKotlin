@@ -162,9 +162,42 @@ open class SensorFrameOverlay : AbstractRenderable("Sensor frames") {
         frames.removeAll { it.sensor === sensor }
     }
 
+    /**
+     * The hatch masks whose textures this overlay has put in the render resource cache for each
+     * window, by the window's render context. A mask is a new object every time its viewshed is
+     * recomputed, several times a second as a sensor moves, and the cache keeps a texture and its
+     * bytes per mask until it is full, which is later than the memory runs out: superseded ones
+     * are taken out here. Windows may share a cache and do not render in step, so each counts its
+     * own frames, and a mask leaves the cache with the last window that used it.
+     */
+    private val hatchMasks = mutableMapOf<RenderContext, RetiringKeys<ViewshedMask>>()
+
     override fun doRender(rc: RenderContext) {
-        if (frames.isEmpty()) return
-        if (rc.isPickMode) return doPick(rc)
+        if (rc.isPickMode) {
+            if (frames.isNotEmpty()) doPick(rc)
+            return
+        }
+        try {
+            if (frames.isNotEmpty()) renderFrames(rc)
+        } finally {
+            retireHatchMasks(rc)
+        }
+    }
+
+    /** Takes the textures of the masks no frame has used for a few frames out of the cache. */
+    private fun retireHatchMasks(rc: RenderContext) {
+        val masks = hatchMasks[rc] ?: return
+        val cache = rc.renderResourceCache
+        masks.endFrame { mask ->
+            val usedElsewhere = hatchMasks.any { (other, others) ->
+                other !== rc && other.renderResourceCache === cache && mask in others
+            }
+            if (!usedElsewhere) cache.remove(mask)
+        }
+        if (masks.isEmpty) hatchMasks.remove(rc)
+    }
+
+    private fun renderFrames(rc: RenderContext) {
         val globe = rc.globe
         val pool = rc.getDrawablePool(DrawableSensorFrames.KEY)
         val program = rc.getShaderProgram { SensorFrameProgram() }
@@ -214,6 +247,9 @@ open class SensorFrameOverlay : AbstractRenderable("Sensor frames") {
                 d.hatchMasks[k] = hatch
                 d.hatchTextures[k] = if (hatch == null) null else rc.renderResourceCache[hatch] as? Texture
                     ?: hatch.newTexture().also { rc.renderResourceCache.put(hatch, it, hatch.byteCount) }
+                if (hatch != null) {
+                    hatchMasks.getOrPut(rc) { RetiringKeys(HATCH_MASK_FRAMES_KEPT) }.use(hatch)
+                }
                 premultiplied(frame.hatchColor, d.hatchColors, 4 * k)
                 d.hatchParams[2 * k] = frame.hatchSpacing
                 d.hatchParams[2 * k + 1] = frame.hatchWidth
@@ -368,6 +404,13 @@ open class SensorFrameOverlay : AbstractRenderable("Sensor frames") {
     }
 
     internal companion object {
+        /**
+         * Frames of a window a hatch mask's texture is kept in the cache after the last one that
+         * used it. A window has at most two frames queued for drawing and one being drawn, and
+         * renders no further frame while two are queued, so the frame that used the mask is done
+         * with two frames on; the third is a margin.
+         */
+        const val HATCH_MASK_FRAMES_KEPT = 3
         /** Metres added above and below the elevation limits read for the scissor's height band. */
         const val HEIGHT_MARGIN = 300.0
         private val NONE = Color(0f, 0f, 0f, 0f)

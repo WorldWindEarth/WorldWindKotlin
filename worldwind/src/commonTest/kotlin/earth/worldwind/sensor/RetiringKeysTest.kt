@@ -1,0 +1,64 @@
+package earth.worldwind.sensor
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class RetiringKeysTest {
+
+    private val keys = RetiringKeys<String>(framesKept = 3)
+
+    /** One rendered frame that uses [used]; returns what it retired. */
+    private fun frame(vararg used: String): List<String> {
+        used.forEach { keys.use(it) }
+        return buildList { keys.endFrame { add(it) } }
+    }
+
+    @Test
+    fun aKeyInUseIsNeverRetired() {
+        repeat(100) { assertEquals(emptyList(), frame("a")) }
+    }
+
+    @Test
+    fun aSupersededKeyIsRetiredOnceTheFramesKeptHavePassed() {
+        frame("a")
+        // Frames 1 to 3 after its last use may still draw it
+        repeat(3) { assertEquals(emptyList(), frame("b")) }
+        assertEquals(listOf("a"), frame("b"))
+        assertEquals(emptyList(), frame("b"))
+    }
+
+    @Test
+    fun aKeyReplacedEveryFrameLeavesOnlyTheFramesKeptBehind() {
+        val retired = (0 until 50).flatMap { frame("mask$it") }
+        // 50 masks made, each retired on the fourth frame after its own
+        assertEquals((0 until 46).map { "mask$it" }, retired)
+    }
+
+    @Test
+    fun aKeyUsedAgainBeforeItIsRetiredStartsOver() {
+        frame("a")
+        frame(); frame(); frame()
+        frame("a")
+        repeat(3) { assertEquals(emptyList(), frame()) }
+        assertEquals(listOf("a"), frame())
+    }
+
+    @Test
+    fun aKeyIsContainedUntilItIsRetired() {
+        frame("a")
+        repeat(3) { frame(); assertTrue("a" in keys) }
+        frame()
+        assertFalse("a" in keys)
+    }
+
+    @Test
+    fun keysAreRetiredWhenNothingIsDrawnAnyMore() {
+        frame("a", "b")
+        assertFalse(keys.isEmpty)
+        repeat(3) { frame() }
+        assertEquals(setOf("a", "b"), frame().toSet())
+        assertTrue(keys.isEmpty)
+    }
+}
