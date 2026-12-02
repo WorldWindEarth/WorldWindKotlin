@@ -190,6 +190,7 @@ object Tutorials {
         // Sightlines
         TutorialFactory("sightline", "Real-time sightline", ::SightlineTutorial),
         TutorialFactory("viewshedSightline", "Viewshed sightline", ::ViewshedSightlineTutorial),
+        TutorialFactory("sensorFootprints", "Sensor frames: 100 drones", ::SensorFootprintTutorial),
         // Surface & media overlays
         TutorialFactory("surfaceImage", "Surface image", ::SurfaceImageTutorial),
         TutorialFactory("nitfImagery", "NITF Imagery", ::NitfImageryTutorial),
@@ -410,7 +411,7 @@ object Tutorials {
                 if (!tutorial.picker.isActive) return
                 wwd.engine.renderResourceCache.mainScope.launch {
                     val list = wwd.pickAsync(xPx, yPx).await()
-                    tutorial.picker.showPick(wwd.engine, list.topPickedObject?.cartesianPoint)
+                    tutorial.picker.showPick(wwd.engine, list)
                     wwd.requestRedraw()
                 }
             }

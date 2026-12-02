@@ -91,6 +91,20 @@ open class RenderContext {
     var pixelSize = 0.0
     var lookAtPosition: Position? = null
     var globeState: Globe.State? = null
+    /**
+     * Cells of the sensor frames' depth atlas ([earth.worldwind.draw.DrawableSensorFrameDepth])
+     * taken so far in this pass over the layers: the atlas is one per window, so every
+     * [earth.worldwind.sensor.SensorFrameOverlay] takes its cells after those of the overlays
+     * rendered before it. Starts from 0 in each pass, as each renders the whole atlas again.
+     */
+    var sensorFrameDepthCells: Int
+        get() = if (sensorFrameDepthOffset == globe.offset) sensorFrameDepthCellCount else 0
+        set(value) {
+            sensorFrameDepthOffset = globe.offset
+            sensorFrameDepthCellCount = value
+        }
+    private var sensorFrameDepthCellCount = 0
+    private var sensorFrameDepthOffset: Globe.Offset? = null
     var elevationModelTimestamp = 0L
     /** Wall-time nanos of the previous GL-thread frame (set by [earth.worldwind.WorldWind.drawFrame]).
      *  Generic GL-pressure signal for producers that emit GL-bound work and want to throttle when
@@ -218,6 +232,7 @@ open class RenderContext {
     }
 
     open fun reset() {
+        sensorFrameDepthOffset = null
         densityFactor = 1f
         horizonDistance = 0.0
         fogDensity = 0.0
@@ -551,6 +566,8 @@ open class RenderContext {
 
     fun offerSurfaceDrawable(drawable: Drawable, zOrder: Double) {
         contributeShadowSceneBounds(drawable)
+        // The layer tells a shape's batch from the batches of other layers in the tile cache
+        if (drawable is DrawableSurfaceShape && ::currentLayer.isInitialized) drawable.batchGroup = currentLayer.hashCode()
         drawableQueue?.offerDrawable(drawable, DrawableGroup.SURFACE, zOrder)
     }
 
