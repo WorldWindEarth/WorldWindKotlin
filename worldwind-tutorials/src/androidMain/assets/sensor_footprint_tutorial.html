@@ -33,6 +33,8 @@
     <li><b>Hidden tint</b> &mdash; ground inside the frame behind a ridge (off, blue at 25&nbsp;%).</li>
     <li><b>Picture</b> &mdash; an animated test card shared by every drone, shown on the ground each
         drone sees in place of the seen tint; the hidden tint stays.</li>
+    <li><b>Elevation outline</b> &mdash; each drone's viewshed over the elevation data, from a
+        <code>ViewshedEngine</code> on a worker thread, its regions drawn as paths on the ground.</li>
     <li><b>Occlusion</b> &mdash; a small depth map rendered from each drone, like a shadow map, tells
         the seen ground from the hidden.</li>
     <li><b>Drones</b> &mdash; 1, 10 or 100.</li>
@@ -44,7 +46,7 @@
 </p>
 <p>
     The top left corner shows the frame rate, the mean and standard deviation of render and draw
-    time and the overlay's draw calls a frame; the same is written to
+    time, the overlay's draw calls a frame and the viewshed sweeps a second; the same is written to
     the log every 5 s.
 </p>
 <h2>Example</h2>
@@ -157,6 +159,7 @@ class SensorFootprintFragment: BasicGlobeFragment() {
         slider("Hidden opacity", t.hiddenOpacity) { t.hiddenOpacity = it }
         switch("Picture", t.isPictureShown) { t.isPictureShown = it }
         slider("Picture opacity", t.pictureOpacity) { t.pictureOpacity = it }
+        switch("Elevation outline", t.isElevationOutlineShown) { t.isElevationOutlineShown = it }
         switch("Occlusion", t.isOcclusionEnabled) { t.isOcclusionEnabled = it }
         panel.addView(label("Drones (atlas holds ${t.atlasCells} occluded)"))
         panel.addView(RadioGroup(context).apply {
@@ -205,7 +208,7 @@ class SensorFootprintFragment: BasicGlobeFragment() {
     The <code>SensorFootprintTutorial</code> class flies the drones and styles their frames from the
     settings. Each drone carries a <code>Sensor</code>; one <code>SensorFrameOverlay</code> draws every
     drone's frame. Each frame, the drones move their sensors and the overlay's frames take their colours,
-    picture and occlusion from the panel. The full source, with the straight sides and the
+    picture and occlusion from the panel. The full source, with the viewsheds, the straight sides and the
     measurements, is in <code>worldwind-tutorials/src/commonMain/kotlin/earth.worldwind.tutorials/SensorFootprintTutorial.kt</code>,
     and the animated test card in <code>TestPatternTexture.kt</code> beside it.
 </p>
