@@ -18,7 +18,13 @@ open class DrawableSurfaceShape protected constructor(): Drawable {
     val drawState = DrawShapeState()
     var version = 0
     var isDynamic = false
+    /**
+     * What a batch led by this shape is told apart by in the tile cache, with its number among such
+     * batches: the hash of the layer that drew the shape, set as it is enqueued; 0 without one.
+     */
+    var batchGroup = 0
     private var hash = 0
+    private var batch = 0
     private var pool: Pool<DrawableSurfaceShape>? = null
     private val mvpMatrix = Matrix4()
     private val textureMvpMatrix = Matrix4()
@@ -37,6 +43,24 @@ open class DrawableSurfaceShape protected constructor(): Drawable {
             instance.pool = pool
             return instance
         }
+
+        /**
+         * Key of a terrain tile's composited texture in [DrawContext.surfaceShapeTiles], for one batch
+         * of the frame's static shapes. Shapes are batched only while contiguous in the drawable queue,
+         * so another drawable among them makes several batches, each with its own texture on a tile
+         * they share: under the tile's key alone they would replace each other's on every frame.
+         *
+         * A batch is the [batch]-th of its [group] in the frame ([DrawContext.nextSurfaceShapeBatch]).
+         * The tile is the key's high half; the low half is one to one with the group for a given
+         * batch and offset, and with the batch and offset for a given group.
+         */
+        internal fun tileKey(sector: Sector, offset: Globe.Offset, group: Int, batch: Int) =
+            (sector.hashCode().toLong() shl 32) or
+                (((group * BATCH_SPAN + batch) * OFFSETS + offset.ordinal).toLong() and 0xFFFFFFFFL)
+
+        /** Odd, so the group's part of the key is one to one; a group has far fewer batches than this. */
+        private const val BATCH_SPAN = 8191
+        private val OFFSETS = Globe.Offset.entries.size
     }
 
     override fun recycle() {
@@ -44,6 +68,7 @@ open class DrawableSurfaceShape protected constructor(): Drawable {
         pool?.release(this)
         pool = null
         hash = 0
+        batchGroup = 0
     }
 
     override fun draw(dc: DrawContext) {
@@ -73,6 +98,9 @@ open class DrawableSurfaceShape protected constructor(): Drawable {
                 dc.pollDrawable() // take it off the queue
                 scratchList.add(next)
             }
+
+            // Number the batches that use the tile cache among their group's, in the order the frame draws them.
+            batch = if (!dc.isPickMode && !isDynamic) dc.nextSurfaceShapeBatch(batchGroup) else 0
 
             // Draw the accumulated shapes on each drawable terrain.
             for (idx in 0 until dc.drawableTerrainCount) {
@@ -136,14 +164,15 @@ open class DrawableSurfaceShape protected constructor(): Drawable {
             }
         }
 
-        // Per-terrain-tile RTT cache, keyed by the tile (sector + globe offset), NOT by tile+shapes, and
+        // Per-terrain-tile RTT cache, keyed by the tile (sector + globe offset) and the batch's place among
+        // its group's batches in the frame, NOT by tile+shapes, and
         // bounded by bytes ([DrawContext.surfaceShapeTiles]). A tile reuses its last fully-composited
         // texture while its shapes reassemble — retain-last-good, the draping analog of MapLibre's
         // findLoadedParent — so a pan never flashes the base layer through, and the cache holds one texture
         // per visible tile instead of churning a new 4 MB texture per shape-set change (which filled the
         // old count-bounded cache and OOM'd).
         val useCache = !dc.isPickMode && !isDynamic
-        val tileKey = 31 * terrainSector.hashCode() + terrain.offset.ordinal
+        val tileKey = tileKey(terrainSector, terrain.offset, batchGroup, batch)
         var contentHash = 0
         if (useCache) {
             for (idx in scratchList.indices) contentHash = 31 * contentHash + scratchList[idx].textureHash()
