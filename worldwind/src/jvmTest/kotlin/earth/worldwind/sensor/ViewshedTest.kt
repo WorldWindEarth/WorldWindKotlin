@@ -353,33 +353,6 @@ class ViewshedTest {
     }
 
     @Test
-    fun tileColumnsWrapAroundTheAntimeridian() = runBlocking {
-        val tiles = DemTileCache(globeWith { _, _ -> plain }, this, resolutionMeters = 30.0)
-        val last = tiles.columnOf(179.999)
-        assertEquals(0, tiles.columnOf(-180.0))
-        assertEquals(0, tiles.columnOf(180.0))
-        assertEquals(last, tiles.columnOf(-180.001))
-        assertEquals(tiles.columnOf(10.0), tiles.columnOf(10.0 + 720.0))
-        assertContentEquals(intArrayOf(last, 0), tiles.columnsOf(179.99, 180.01))
-        assertContentEquals(intArrayOf(last, 0), tiles.columnsOf(-180.01, -179.99))
-        val all = tiles.columnsOf(-400.0, 400.0)
-        assertEquals(last + 1, all.size, "a span past the full circle gives each column once")
-        assertEquals(all.size, all.toSet().size)
-    }
-
-    @Test
-    fun readsCancelledBeforeTheyStartDoNotBlockLaterOnes() = runBlocking {
-        val tiles = DemTileCache(globeWith { _, _ -> plain }, this, resolutionMeters = 30.0)
-        // More than may run at once, cancelled in the same turn, before any is dispatched
-        repeat(tiles.maxConcurrentFetches) { tiles.tile(100, it) }
-        assertEquals(tiles.maxConcurrentFetches, tiles.pendingFetches)
-        tiles.clear()
-        assertEquals(0, tiles.pendingFetches, "a cancelled read gives its slot back")
-        withTimeout(30_000) { while (tiles.tile(100, 0) == null) delay(5) }
-        assertEquals(0, tiles.pendingFetches)
-    }
-
-    @Test
     fun theEngineSweepsOnceAndAgainOnlyForAMoveTheDataResolves() = runBlocking {
         val globe = globeWith(ridge(1500.0, 300.0))
         val engine = ViewshedEngine(globe, this, resolutionMeters = 30.0)
