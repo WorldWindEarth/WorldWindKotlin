@@ -76,12 +76,12 @@ class DemTile internal constructor(
 /**
  * Elevations for sensor footprints, cut into fixed tiles on a global latitude/longitude grid and
  * shared by every sensor that looks at the same ground. A tile is read once with
- * [Globe.getElevationGrid] on [Dispatchers.Default], and read again only when the elevation model
- * reports a change inside it, such as finer data arriving for a tile that was first read from a
- * coarser level.
+ * [Globe.getElevationGrid], and read again only when the elevation model reports a change inside
+ * it, such as finer data arriving for a tile that was first read from a coarser level.
  *
- * Every method is meant for one thread, the one [scope] dispatches on (the render thread), and
- * fetches come back to it before they are published.
+ * Every method is meant for one thread, the one [scope] dispatches on (the render thread). The
+ * posts are read on that thread too, one tile per turn of its loop, because the elevation
+ * coverages' caches belong to it; only the tile's max pyramid is built on [Dispatchers.Default].
  *
  * @param resolutionMeters intended post spacing; sized to the elevation source, finer only costs memory
  * @param cellsPerTile cells per tile side, a power of two; 256 at 30 m is a tile of about 7.7 km
@@ -133,8 +133,20 @@ class DemTileCache(
     private var inFlight = 0
     private var lastChangeCheck = TimeSource.Monotonic.markNow()
 
-    fun columnOf(longitudeDegrees: Double) =
-        floor((longitudeDegrees + 180.0) / tileDegrees).toInt().let { if (it >= columns) it - columns else if (it < 0) it + columns else it }
+    /** The tile column under a longitude, any number of turns away from ±180°. */
+    fun columnOf(longitudeDegrees: Double) = unwrappedColumnOf(longitudeDegrees).mod(columns)
+
+    /**
+     * The tile columns under a span of longitudes, west to east, each once. The span may cross the
+     * antimeridian, with either end past ±180°, and gives every column when it is 360° or wider.
+     */
+    fun columnsOf(minLongitudeDegrees: Double, maxLongitudeDegrees: Double): IntArray {
+        val first = unwrappedColumnOf(minLongitudeDegrees)
+        val count = (unwrappedColumnOf(maxLongitudeDegrees) - first + 1).coerceIn(1, columns)
+        return IntArray(count) { (first + it).mod(columns) }
+    }
+
+    private fun unwrappedColumnOf(longitudeDegrees: Double) = floor((longitudeDegrees + 180.0) / tileDegrees).toInt()
 
     fun rowOf(latitudeDegrees: Double) =
         floor((latitudeDegrees + 90.0) / tileDegrees).toInt().coerceIn(0, rows - 1)
@@ -172,7 +184,12 @@ class DemTileCache(
 
     /** Drops every tile and cancels the reads in flight. */
     fun clear() {
-        for (entry in entries.values) entry.job?.cancel()
+        for (entry in entries.values) entry.job?.let { job ->
+            // Given back here: a cancelled read only completes at its next dispatch, later than this call
+            entry.job = null
+            inFlight--
+            job.cancel()
+        }
         entries.clear()
     }
 
@@ -180,25 +197,26 @@ class DemTileCache(
         if (entry.job != null || inFlight >= maxConcurrentFetches) return
         val sector = Sector.fromDegrees(row * tileDegrees - 90.0, column * tileDegrees - 180.0, tileDegrees, tileDegrees)
         inFlight++
-        entry.job = scope.launch {
-            try {
-                val tile = withContext(Dispatchers.Default) { read(sector) }
-                entry.tile = tile
-                generation++
-            } finally {
+        val job = scope.launch {
+            val posts = cellsPerTile + 1
+            // Taken before reading, so data that lands while the grid is read still counts as a change
+            val timestamp = globe.elevationModel.timestamp
+            val heights = FloatArray(posts * posts)
+            // On the cache's thread: the elevation coverages' caches and retrievals are not thread safe
+            globe.getElevationGrid(sector, posts, posts, heights)
+            // The max pyramid needs nothing but the posts, so it is built off the thread
+            entry.tile = withContext(Dispatchers.Default) { DemTile(sector, cellsPerTile, cellDegrees, heights, timestamp) }
+            generation++
+        }
+        entry.job = job
+        // Not a finally block in the coroutine: one cancelled before it first runs never enters its body.
+        // A read that clear() cancelled has given its slot back already.
+        job.invokeOnCompletion {
+            if (entry.job === job) {
                 entry.job = null
                 inFlight--
             }
         }
-    }
-
-    private fun read(sector: Sector): DemTile {
-        val posts = cellsPerTile + 1
-        // Taken before reading, so data that lands while the grid is read still counts as a change
-        val timestamp = globe.elevationModel.timestamp
-        val heights = FloatArray(posts * posts)
-        globe.getElevationGrid(sector, posts, posts, heights)
-        return DemTile(sector, cellsPerTile, cellDegrees, heights, timestamp)
     }
 
     private fun evictIfFull() {

@@ -8,6 +8,7 @@ import kotlin.math.atan
 import kotlin.math.atan2
 import kotlin.math.ceil
 import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
@@ -151,7 +152,7 @@ class ViewshedSolver(val tiles: DemTileCache) {
         val snapshot = HashMap<Long, DemTile>()
         var complete = true
         for (r in tiles.rowOf(lat0 - radiusDegrees)..tiles.rowOf(lat0 + radiusDegrees)) {
-            for (c in tiles.columnOf(lon0 - lonRadius)..tiles.columnOf(lon0 + lonRadius)) {
+            for (c in tiles.columnsOf(lon0 - lonRadius, lon0 + lonRadius)) {
                 val tile = tiles.tile(r, c)
                 if (tile == null) complete = false else snapshot[key(r, c)] = tile
             }
@@ -249,7 +250,9 @@ class ViewshedSolver(val tiles: DemTileCache) {
     fun solve(sensor: Sensor) = sweep(prepare(sensor))
 
     /** Bilinear post height from the snapshot, null where the tile is not there. */
-    private fun elevation(input: ViewshedInput, latitudeDegrees: Double, longitudeDegrees: Double): Double? {
+    private fun elevation(input: ViewshedInput, latitudeDegrees: Double, unwrappedLongitudeDegrees: Double): Double? {
+        // A great circle from near the antimeridian runs past ±180°, where the tiles' own longitudes do not
+        val longitudeDegrees = unwrappedLongitudeDegrees - 360.0 * floor((unwrappedLongitudeDegrees + 180.0) / 360.0)
         val tile = input.tiles[key(input.rowOf(latitudeDegrees), input.columnOf(longitudeDegrees))] ?: return null
         val cell = tile.cellDegrees
         val uu = ((longitudeDegrees - tile.minLongitude) / cell).coerceIn(0.0, tile.cells.toDouble())

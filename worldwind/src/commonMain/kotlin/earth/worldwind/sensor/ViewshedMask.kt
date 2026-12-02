@@ -26,7 +26,10 @@ import kotlin.math.sqrt
 class ViewshedMask internal constructor(
     /** Azimuth of the first column's left edge, radians clockwise from north. */
     val startAzimuth: Double,
-    /** Angular span of all the columns, radians, and ground reach of all the bins, metres. */
+    /**
+     * Angular span of all the texel columns, radians, and ground reach of all the texel bins, metres:
+     * a whole number of blocks of cells, so a little more than the viewshed's own when it is sampled by blocks.
+     */
     val span: Double,
     val reach: Double,
     /** Texels across the columns and the bins, and the image size with the border. */
@@ -65,8 +68,10 @@ class ViewshedMask internal constructor(
                 val o = 4 * ((b + 1) * width + (c + 1))
                 data[o] = v; data[o + 1] = v; data[o + 2] = v; data[o + 3] = -1
             }
+            // The span and reach of the texels, not of the grid: where the grid is not a whole number of
+            // blocks the last texel runs past it, and each texel must still lie over its own block of cells
             return ViewshedMask(
-                viewshed.startAzimuth, viewshed.columnAngle * viewshed.columns, viewshed.binLength * viewshed.bins,
+                viewshed.startAzimuth, viewshed.columnAngle * step * columns, viewshed.binLength * step * bins,
                 columns, bins, width, height, data,
             )
         }

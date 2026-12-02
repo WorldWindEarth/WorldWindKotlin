@@ -9,6 +9,7 @@ import earth.worldwind.globe.elevation.coverage.AbstractElevationCoverage
 import earth.worldwind.globe.geoid.Geoid
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -200,6 +201,31 @@ class ViewshedTest {
     }
 
     @Test
+    fun aMaskSampledByBlocksLaysEachTexelOverItsOwnCells() = runBlocking {
+        val viewshed = solve(globeWith(ridge(1500.0, 300.0)), sensor(altitude = 20.0))
+        val kept = ViewshedMask.maxTexels
+        try {
+            // Few enough texels that the grid is not a whole number of blocks either way
+            var mask: ViewshedMask
+            var step: Int
+            var texels = viewshed.columns * viewshed.bins / 8
+            do {
+                ViewshedMask.maxTexels = texels--
+                mask = ViewshedMask.of(viewshed)
+                step = (viewshed.columns + mask.columns - 1) / mask.columns
+            } while (viewshed.columns % step == 0 || viewshed.bins % step == 0)
+            assertTrue(step > 1)
+            assertEquals(viewshed.columnAngle * step, mask.span / mask.columns, 1e-12, "a texel column is a block of columns wide")
+            assertEquals(viewshed.binLength * step, mask.reach / mask.bins, 1e-9, "a texel bin is a block of bins long")
+            assertTrue(mask.span > viewshed.columnAngle * viewshed.columns && mask.reach > viewshed.binLength * viewshed.bins)
+            assertTrue(mask.valueAt(viewshed, 1000.0) < 128, "in front of the ridge the mask is clear")
+            assertTrue(mask.valueAt(viewshed, 2500.0) >= 128, "behind the ridge the mask is hidden")
+        } finally {
+            ViewshedMask.maxTexels = kept
+        }
+    }
+
+    @Test
     fun flatGroundHidesNothingAndHasNoTerrainEdges() = runBlocking {
         val viewshed = solve(globeWith { _, _ -> plain }, sensor(altitude = 100.0, depression = 10.0))
         assertTrue(viewshed.terrainEdges.isEmpty(), "no edge is made by terrain on a plane")
@@ -267,6 +293,61 @@ class ViewshedTest {
         val ringSegments = viewshed.regions.sumOf { it.size }
         assertEquals(ringSegments, segments(viewshed.terrainEdges) + segments(viewshed.frameEdges),
             "every segment of every ring is in exactly one of the two")
+    }
+
+    @Test
+    fun aSensorAtTheAntimeridianSeesFlatGroundOnBothSides() = runBlocking {
+        for (longitude in listOf(179.99, -179.99)) {
+            val sensor = Sensor(
+                position = Position.fromDegrees(lat0, longitude, plain + 100.0),
+                azimuth = 0.0.degrees, depression = 10.0.degrees,
+                horizontalFov = 60.0.degrees, verticalFov = 40.0.degrees, maxRange = 4000.0,
+            )
+            val solver = ViewshedSolver(DemTileCache(globeWith { _, _ -> plain }, this, resolutionMeters = 30.0))
+            var input = solver.prepare(sensor)
+            withTimeout(30_000) {
+                while (!input.isComplete) {
+                    delay(5)
+                    input = solver.prepare(sensor)
+                }
+            }
+            val viewshed = solver.sweep(input)
+            assertTrue(viewshed.isComplete, "every tile under the range is found at $longitude")
+            assertEquals(1, viewshed.regions.size, "one region at $longitude")
+            // The frame looks north, so its left and right halves lie on either side of the antimeridian
+            val bin = (2000.0 / viewshed.binLength).toInt()
+            val middle = viewshed.columns / 2
+            val quarter = viewshed.columns / 4
+            assertTrue(viewshed.seen[(middle - quarter) * viewshed.bins + bin], "the west half is seen at $longitude")
+            assertTrue(viewshed.seen[(middle + quarter) * viewshed.bins + bin], "the east half is seen at $longitude")
+        }
+    }
+
+    @Test
+    fun tileColumnsWrapAroundTheAntimeridian() = runBlocking {
+        val tiles = DemTileCache(globeWith { _, _ -> plain }, this, resolutionMeters = 30.0)
+        val last = tiles.columnOf(179.999)
+        assertEquals(0, tiles.columnOf(-180.0))
+        assertEquals(0, tiles.columnOf(180.0))
+        assertEquals(last, tiles.columnOf(-180.001))
+        assertEquals(tiles.columnOf(10.0), tiles.columnOf(10.0 + 720.0))
+        assertContentEquals(intArrayOf(last, 0), tiles.columnsOf(179.99, 180.01))
+        assertContentEquals(intArrayOf(last, 0), tiles.columnsOf(-180.01, -179.99))
+        val all = tiles.columnsOf(-400.0, 400.0)
+        assertEquals(last + 1, all.size, "a span past the full circle gives each column once")
+        assertEquals(all.size, all.toSet().size)
+    }
+
+    @Test
+    fun readsCancelledBeforeTheyStartDoNotBlockLaterOnes() = runBlocking {
+        val tiles = DemTileCache(globeWith { _, _ -> plain }, this, resolutionMeters = 30.0)
+        // More than may run at once, cancelled in the same turn, before any is dispatched
+        repeat(tiles.maxConcurrentFetches) { tiles.tile(100, it) }
+        assertEquals(tiles.maxConcurrentFetches, tiles.pendingFetches)
+        tiles.clear()
+        assertEquals(0, tiles.pendingFetches, "a cancelled read gives its slot back")
+        withTimeout(30_000) { while (tiles.tile(100, 0) == null) delay(5) }
+        assertEquals(0, tiles.pendingFetches)
     }
 
     @Test
