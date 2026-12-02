@@ -128,7 +128,6 @@ class SensorFootprintFragment: BasicGlobeFragment() {
         slider("Hidden opacity", t.hiddenOpacity) { t.hiddenOpacity = it }
         switch("Picture", t.isPictureShown) { t.isPictureShown = it }
         slider("Picture opacity", t.pictureOpacity) { t.pictureOpacity = it }
-        switch("Elevation outline", t.isElevationOutlineShown) { t.isElevationOutlineShown = it }
         switch("Occlusion", t.isOcclusionEnabled) { t.isOcclusionEnabled = it }
         panel.addView(label("Drones (atlas holds ${t.atlasCells} occluded)"))
         panel.addView(RadioGroup(context).apply {

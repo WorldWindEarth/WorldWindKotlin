@@ -31,9 +31,9 @@ import kotlin.test.assertTrue
 import kotlin.time.TimeSource
 
 /**
- * A hundred sensors at once over a synthetic ridge-and-valley grid: the corner rays, the viewshed
- * engine's sweeps, how long sweeping them takes, and the overlay's frame list with its per-tile
- * chunks and its depth atlas, which holds fewer frames than a hundred.
+ * A hundred sensors at once over a synthetic ridge-and-valley grid: the corner rays, and the
+ * overlay's frame list with its per-tile chunks and its depth atlas, which holds fewer frames than
+ * a hundred.
  */
 class HundredSensorsTest {
     private val lat0 = 46.19
@@ -175,73 +175,6 @@ class HundredSensorsTest {
         for (i in 0 until 100) {
             assertEquals(first[i].corners, second[i].corners, "sensor $i corners repeat")
             assertEquals(first[i].cornerHits, second[i].cornerHits, "sensor $i hits repeat")
-        }
-    }
-
-    @Test
-    fun theViewshedEngineKeepsAHundredSensorsAndSweepsOnlyWhatMoved() = runBlocking {
-        val globe = globe()
-        val engine = ViewshedEngine(globe, this, resolutionMeters = 30.0)
-        val sensors = sensors(range = 3000.0)
-        val delivered = IntArray(sensors.size)
-        for ((i, sensor) in sensors.withIndex()) engine.add(sensor) { delivered[i]++ }
-        assertEquals(100, engine.sensorCount)
-        suspend fun settle() = withTimeout(120_000) {
-            // Until nothing is in flight; the engine reports busy while a sweep runs or a tile loads
-            while (engine.update()) delay(5)
-        }
-        // update() first: it is what starts the sweeps
-        withTimeout(120_000) { while (engine.update() || delivered.any { it == 0 }) delay(5) }
-        settle()
-        for (i in sensors.indices) assertTrue(engine.viewshed(sensors[i])?.isComplete == true, "sensor $i has a complete viewshed")
-        val baseline = delivered.copyOf()
-        repeat(10) { engine.update(); delay(5) }
-        assertTrue(baseline.contentEquals(delivered), "still sensors are not swept again")
-
-        val cell = tiles(engine).cellDegrees * DemTileCache.METERS_PER_DEGREE
-        val moved = sensors[0]
-        moved.position.latitude = (moved.position.latitude.inDegrees + 0.4 * cell / 111_320.0).degrees
-        repeat(10) { engine.update(); delay(5) }
-        assertEquals(baseline[0], delivered[0], "a move of 0.4 cell is not swept")
-        moved.position.latitude = (moved.position.latitude.inDegrees + 0.8 * cell / 111_320.0).degrees
-        withTimeout(30_000) { while (delivered[0] == baseline[0]) { engine.update(); delay(5) } }
-        settle()
-        assertEquals(baseline[0] + 1, delivered[0], "a move of more than half a cell is swept once")
-        for (i in 1 until sensors.size) assertEquals(baseline[i], delivered[i], "sensor $i did not move and is not swept")
-
-        val removed = sensors[1]
-        engine.remove(removed)
-        assertEquals(99, engine.sensorCount)
-        removed.azimuth = (removed.azimuth.inDegrees + 90.0).degrees
-        removed.position.latitude = (removed.position.latitude.inDegrees + 0.01).degrees
-        repeat(20) { engine.update(); delay(5) }
-        assertEquals(baseline[1], delivered[1], "a removed sensor is not swept")
-        assertEquals(null, engine.viewshed(removed))
-        engine.clear()
-    }
-
-    private fun tiles(engine: ViewshedEngine) = engine.tiles
-
-    @Test
-    fun timeToSweepAHundredSensors() = runBlocking {
-        val globe = globe()
-        val tiles = tilesFor(globe, this)
-        val solver = ViewshedSolver(tiles)
-        for (range in listOf(1500.0, 3000.0, 5000.0)) {
-            // The grid spans 9 km and the ranges reach 5 km past it: about 24 tiles, within the cache
-            var inputs = sensors(range).map { solver.prepare(it) }
-            withTimeout(60_000) {
-                while (!inputs.all { it.isComplete }) { delay(5); inputs = sensors(range).map { solver.prepare(it) } }
-            }
-            repeat(2) { for (input in inputs) solver.sweep(input) } // warm-up
-            val started = TimeSource.Monotonic.markNow()
-            var cells = 0L
-            for (input in inputs) { solver.sweep(input); cells += input.columns.toLong() * input.bins }
-            val ms = started.elapsedNow().inWholeMicroseconds / 1000.0
-            println(
-                "HundredSensors: 100 sweeps at ${range.toInt()} m on one thread: ${"%.1f".format(ms)} ms " +
-                    "(${"%.2f".format(ms / 100)} ms a sensor, ${cells / 100} cells a sensor)"
-            )
         }
     }
 
