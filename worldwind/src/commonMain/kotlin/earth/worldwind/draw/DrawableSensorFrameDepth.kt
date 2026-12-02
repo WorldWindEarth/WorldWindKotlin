@@ -32,7 +32,7 @@ import kotlin.jvm.JvmStatic
  * the frame matrices were made at ([offset]).
  */
 open class DrawableSensorFrameDepth protected constructor() : Drawable {
-    /** World → frame transforms, the first [count] rendered, frame `k` into atlas cell `k`. */
+    /** World → frame transforms, the first [count] rendered, frame `k` into atlas cell `firstCell + k`. */
     val frameMatrices = Array(MAX_CELLS) { Matrix4() }
     /** Slant range of each frame, metres: tiles beyond it are not rendered. */
     val ranges = DoubleArray(MAX_CELLS)
@@ -46,6 +46,11 @@ open class DrawableSensorFrameDepth protected constructor() : Drawable {
     /** Cartesian width of one copy of a continuous 2D map, 0 otherwise. */
     var wrapWidth = 0.0
     var count = 0
+    /**
+     * The atlas cell of the first frame: the cells before it belong to the overlays rendered before
+     * this one in the same pass. The drawable that starts at cell 0 clears the atlas for them all.
+     */
+    var firstCell = 0
     var program: SensorFrameDepthProgram? = null
     private val bend = FloatArray(SensorFrameProgram.BEND_FLOATS)
     private var pool: Pool<DrawableSensorFrameDepth>? = null
@@ -83,6 +88,7 @@ open class DrawableSensorFrameDepth protected constructor() : Drawable {
         bendClips.fill(0f, 0, DrawableSensorFrames.CLIP_FLOATS * count)
         bendSlack.fill(0.0, 0, count)
         count = 0
+        firstCell = 0
         offset = Globe.Offset.Center
         wrapWidth = 0.0
         program = null
@@ -111,15 +117,17 @@ open class DrawableSensorFrameDepth protected constructor() : Drawable {
             dc.gl.depthFunc(GL_LEQUAL)
             dc.gl.depthMask(true)
             dc.gl.colorMask(false, false, false, false)
-            dc.gl.clear(GL_DEPTH_BUFFER_BIT) // cleared to far: nothing in the way
+            // Cleared to far: nothing in the way. Once per pass, by the first overlay's drawable
+            if (firstCell == 0) dc.gl.clear(GL_DEPTH_BUFFER_BIT)
             dc.gl.enable(GL_POLYGON_OFFSET_FILL)
             dc.gl.polygonOffset(POLYGON_OFFSET_FACTOR, POLYGON_OFFSET_UNITS)
             // No back-face culling: terrain winding is unreliable seen from a sensor
             dc.gl.disable(GL_CULL_FACE)
             val cells = SENSOR_FRAME_DEPTH_SIZE / SENSOR_FRAME_DEPTH_CELL
             for (k in 0 until count) {
+                val cell = firstCell + k
                 dc.gl.viewport(
-                    (k % cells) * SENSOR_FRAME_DEPTH_CELL, (k / cells) * SENSOR_FRAME_DEPTH_CELL,
+                    (cell % cells) * SENSOR_FRAME_DEPTH_CELL, (cell / cells) * SENSOR_FRAME_DEPTH_CELL,
                     SENSOR_FRAME_DEPTH_CELL, SENSOR_FRAME_DEPTH_CELL
                 )
                 val frame = frameMatrices[k]

@@ -38,7 +38,8 @@ import kotlin.math.tan
  * the terrain is rendered from each sensor into a small depth map, and inside a frame only ground
  * the sensor actually sees gets the [Frame.fillColor]; ground behind a ridge gets
  * [Frame.occludedColor] (transparent by default). The outline is drawn either way. The first
- * [DrawableSensorFrameDepth.MAX_CELLS] enabled frames are occluded, any more are drawn without.
+ * [DrawableSensorFrameDepth.MAX_CELLS] enabled frames are occluded, any more are drawn without;
+ * the overlays of a window share that many, in the order they are rendered.
  * That costs one depth pass of the visible terrain per sensor, on the GPU; it needs depth
  * textures (GLES 3, WebGL 2, desktop GL 3), and without them the frames are drawn unoccluded.
  *
@@ -112,7 +113,8 @@ open class SensorFrameOverlay : AbstractRenderable("Sensor frames") {
             internal set
         /**
          * Whether the last frame drew this frame occluded, with a cell of the depth atlas: false for
-         * frames past [DrawableSensorFrameDepth.MAX_CELLS], and for all when occlusion is off.
+         * frames past [DrawableSensorFrameDepth.MAX_CELLS], counting those of the overlays rendered
+         * before this one, and for all when occlusion is off.
          */
         var isOccluded = false
             internal set
@@ -177,18 +179,18 @@ open class SensorFrameOverlay : AbstractRenderable("Sensor frames") {
             if (frames.isNotEmpty()) doPick(rc)
             return
         }
-        try {
-            if (frames.isNotEmpty()) renderFrames(rc)
-        } finally {
-            retireHatchMasks(rc)
-        }
+        retireHatchMasks(rc)
+        if (frames.isNotEmpty()) renderFrames(rc)
     }
 
-    /** Takes the textures of the masks no frame has used for a few frames out of the cache. */
+    /**
+     * Takes the textures of the masks no frame has used for a few frames out of the cache. Counts
+     * a frame once, not once per pass: a continuous 2D map renders this up to three times a frame.
+     */
     private fun retireHatchMasks(rc: RenderContext) {
         val masks = hatchMasks[rc] ?: return
         val cache = rc.renderResourceCache
-        masks.endFrame { mask ->
+        masks.beginFrame(rc.frameIndex) { mask ->
             val usedElsewhere = hatchMasks.any { (other, others) ->
                 other !== rc && other.renderResourceCache === cache && mask in others
             }
@@ -213,7 +215,10 @@ open class SensorFrameOverlay : AbstractRenderable("Sensor frames") {
             it.outlineDash = outlineDash
             it.offset = globe.offset
         }
-        assignDepthCells(frames, isOcclusionEnabled)
+        // The atlas is the window's: this overlay's cells come after those of the overlays before it
+        val firstCell = if (depth != null) rc.sensorFrameDepthCells else 0
+        depth?.firstCell = firstCell
+        assignDepthCells(frames, isOcclusionEnabled, DrawableSensorFrameDepth.MAX_CELLS - firstCell)
         for (frame in frames) {
             if (!frame.isDrawn) continue
             val sensor = frame.sensor
@@ -248,7 +253,9 @@ open class SensorFrameOverlay : AbstractRenderable("Sensor frames") {
                 d.hatchTextures[k] = if (hatch == null) null else rc.renderResourceCache[hatch] as? Texture
                     ?: hatch.newTexture().also { rc.renderResourceCache.put(hatch, it, hatch.byteCount) }
                 if (hatch != null) {
-                    hatchMasks.getOrPut(rc) { RetiringKeys(HATCH_MASK_FRAMES_KEPT) }.use(hatch)
+                    hatchMasks.getOrPut(rc) {
+                        RetiringKeys<ViewshedMask>(HATCH_MASK_FRAMES_KEPT).also { it.beginFrame(rc.frameIndex) {} }
+                    }.use(hatch)
                 }
                 premultiplied(frame.hatchColor, d.hatchColors, 4 * k)
                 d.hatchParams[2 * k] = frame.hatchSpacing
@@ -259,7 +266,7 @@ open class SensorFrameOverlay : AbstractRenderable("Sensor frames") {
                 d.hatchTextures[k] = null
             }
             if (depth != null && frame.isOccluded) {
-                val cell = depth.count++
+                val cell = depth.count++ // its place in the drawable; its atlas cell is firstCell + cell
                 depth.frameMatrices[cell].copy(d.frameMatrices[k])
                 depth.ranges[cell] = sensor.maxRange
                 d.sensorPoints.copyInto(depth.sensorPoints, 3 * cell, 3 * k, 3 * k + 3)
@@ -267,13 +274,16 @@ open class SensorFrameOverlay : AbstractRenderable("Sensor frames") {
                 val clips = DrawableSensorFrames.CLIP_FLOATS
                 d.bendClips.copyInto(depth.bendClips, clips * cell, clips * k, clips * k + clips)
                 depth.bendSlack[cell] = d.bendSlack[k]
-                DrawableSensorFrameDepth.cellOrigin(cell, d.depthCells, 4 * k)
+                DrawableSensorFrameDepth.cellOrigin(firstCell + cell, d.depthCells, 4 * k)
                 d.depthCells[4 * k + 2] = DrawableSensorFrameDepth.CELL_SCALE
                 d.depthCells[4 * k + 3] = 1f
             } else d.depthCells[4 * k + 3] = 0f
         }
         if (d.count > 0) rc.offerSurfaceDrawable(d, zOrder) else d.recycle()
-        if (depth != null && depth.count > 0) rc.offerBackgroundDrawable(depth) else depth?.recycle()
+        if (depth != null && depth.count > 0) {
+            rc.sensorFrameDepthCells = firstCell + depth.count
+            rc.offerBackgroundDrawable(depth)
+        } else depth?.recycle()
     }
 
     /**
@@ -417,14 +427,16 @@ open class SensorFrameOverlay : AbstractRenderable("Sensor frames") {
 
         /**
          * Marks which [frames] are drawn, the first [DrawableSensorFrames.MAX_TOTAL] enabled ones,
-         * and which of those are occluded, the first [DrawableSensorFrameDepth.MAX_CELLS] of them
-         * when [occlusion] is on: the atlas cell of an occluded frame is its rank among them.
+         * and which of those are occluded, the first [cells] of them when [occlusion] is on: the
+         * atlas cell of an occluded frame is its rank among them, after the cells already taken.
+         *
+         * @param cells the atlas cells left for these frames
          */
-        fun assignDepthCells(frames: List<Frame>, occlusion: Boolean) {
+        fun assignDepthCells(frames: List<Frame>, occlusion: Boolean, cells: Int = DrawableSensorFrameDepth.MAX_CELLS) {
             var drawn = 0
             for (frame in frames) {
                 frame.isDrawn = frame.isEnabled && drawn < DrawableSensorFrames.MAX_TOTAL
-                frame.isOccluded = frame.isDrawn && occlusion && drawn < DrawableSensorFrameDepth.MAX_CELLS
+                frame.isOccluded = frame.isDrawn && occlusion && drawn < cells
                 if (frame.isDrawn) drawn++
             }
         }

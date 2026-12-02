@@ -61,4 +61,16 @@ class RetiringKeysTest {
         assertEquals(setOf("a", "b"), frame().toSet())
         assertTrue(keys.isEmpty)
     }
+
+    @Test
+    fun aFrameRenderedInSeveralPassesCountsOnce() {
+        val retired = mutableListOf<String>()
+        keys.beginFrame(0) { retired += it }
+        keys.use("mask")
+        // Three passes a frame, as over the three copies of a continuous 2D map
+        for (frame in 1L..4L) repeat(3) { keys.beginFrame(frame) { retired += it } }
+        assertTrue(retired.isEmpty(), "kept for the frames a queued drawable may still be drawn in")
+        repeat(3) { keys.beginFrame(5) { retired += it } }
+        assertEquals(listOf("mask"), retired)
+    }
 }

@@ -277,6 +277,11 @@ class HundredSensorsTest {
         assertTrue(overlay.frames[DrawableSensorFrameDepth.MAX_CELLS].isOccluded, "frame 16 takes the freed cell")
         assertFalse(overlay.frames[DrawableSensorFrameDepth.MAX_CELLS + 1].isOccluded)
         overlay.frames[3].isEnabled = true
+        // An overlay rendered after one that took 10 cells has the 6 left
+        SensorFrameOverlay.assignDepthCells(overlay.frames, occlusion = true, cells = DrawableSensorFrameDepth.MAX_CELLS - 10)
+        assertEquals(6, overlay.frames.count { it.isOccluded })
+        assertTrue(overlay.frames[5].isOccluded && !overlay.frames[6].isOccluded)
+        overlay.frames[3].isEnabled = true
         SensorFrameOverlay.assignDepthCells(overlay.frames, occlusion = false)
         assertTrue(overlay.frames.none { it.isOccluded }, "occlusion off: none occluded")
 

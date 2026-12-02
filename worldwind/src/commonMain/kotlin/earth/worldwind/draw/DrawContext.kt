@@ -583,7 +583,7 @@ open class DrawContext(val gl: Kgl) {
     }
     /**
      * Per-terrain-tile composited surface-shape RTT textures, keyed by tile (sector + globe offset) and
-     * batch of shapes in the frame ([surfaceShapeBatch]), bounded by [SURFACE_SHAPE_CACHE_BYTES]. Keyed
+     * batch of shapes in the frame ([nextSurfaceShapeBatch]), bounded by [SURFACE_SHAPE_CACHE_BYTES]. Keyed
      * by tile and batch — NOT tile+shapes — so [DrawableSurfaceShape]
      * reuses a tile's last fully-composited texture while its shapes reassemble (retain-last-good), avoiding
      * both the base-layer flash on pan and the per-frame hash churn that filled the count-bounded
@@ -596,14 +596,25 @@ open class DrawContext(val gl: Kgl) {
     }
 
     /**
-     * The batches of static surface shapes drawn so far in this pass over the drawable queue; the next
-     * one's place in [surfaceShapeTiles]. A texture of a batch that is gone stays until the cache's
-     * byte budget evicts it.
+     * The batches of static surface shapes drawn so far in this pass over the drawable queue, counted
+     * per group ([DrawableSurfaceShape.batchGroup] of a batch's first shape, its layer).
      */
-    var surfaceShapeBatch = 0
+    private val surfaceShapeBatches = HashMap<Int, Int>()
+
+    /**
+     * The place in [surfaceShapeTiles] of the next batch of static surface shapes of [group]: its
+     * number among the group's batches in this pass. Counted per group and not over the whole frame,
+     * so a batch keeps its place when another layer's batches come and go before it. A texture of a
+     * batch that is gone stays until the cache's byte budget evicts it.
+     */
+    fun nextSurfaceShapeBatch(group: Int): Int {
+        val batch = surfaceShapeBatches[group] ?: 0
+        surfaceShapeBatches[group] = batch + 1
+        return batch
+    }
 
     fun reset() {
-        surfaceShapeBatch = 0
+        surfaceShapeBatches.clear()
         eyePoint.set(0.0, 0.0, 0.0)
         lightDirection.set(0.0, 0.0, 1.0)
         upDirection.set(0.0, 0.0, 1.0)
@@ -696,7 +707,7 @@ open class DrawContext(val gl: Kgl) {
     fun pollDrawable() = drawableQueue?.pollDrawable()
 
     fun rewindDrawables() {
-        surfaceShapeBatch = 0
+        surfaceShapeBatches.clear()
         drawableQueue?.rewindDrawables()
     }
 

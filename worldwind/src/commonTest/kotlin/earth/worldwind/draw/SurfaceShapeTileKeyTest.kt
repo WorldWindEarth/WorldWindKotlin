@@ -19,10 +19,20 @@ class SurfaceShapeTileKeyTest {
     private val cache = LruMemoryCache<Any, Int>(100)
     private var rasterised = 0
 
-    /** One frame whose static batches, given by their content hashes, all touch [tile]. */
-    private fun frame(vararg contentHashes: Int, key: (batch: Int) -> Int) {
-        contentHashes.forEachIndexed { batch, contentHash ->
-            val tileKey = key(batch)
+    private val layerA = 0x1234567
+    private val layerB = -0x7654321
+    private val layerC = 42
+
+    /**
+     * One frame whose static batches all touch [tile], each given by its group and content hash and
+     * numbered among its group's batches as [DrawContext.nextSurfaceShapeBatch] numbers them.
+     */
+    private fun frame(vararg batches: Pair<Int, Int>, key: (group: Int, batch: Int) -> Any = ::key) {
+        val counts = HashMap<Int, Int>()
+        for ((group, contentHash) in batches) {
+            val batch = counts[group] ?: 0
+            counts[group] = batch + 1
+            val tileKey = key(group, batch)
             if (cache[tileKey] != contentHash) {
                 rasterised++
                 cache.put(tileKey, contentHash, 1)
@@ -30,34 +40,46 @@ class SurfaceShapeTileKeyTest {
         }
     }
 
+    private fun key(group: Int, batch: Int): Any = DrawableSurfaceShape.tileKey(tile, Globe.Offset.Center, group, batch)
+
     @Test
     fun batchesSharingATileUnderItsKeyAloneReplaceEachOtherEveryFrame() {
-        repeat(10) { frame(111, 222) { DrawableSurfaceShape.tileKey(tile, Globe.Offset.Center, 0) } }
+        repeat(10) { frame(layerA to 111, layerA to 222) { _, _ -> key(layerA, 0) } }
         assertEquals(20, rasterised)
     }
 
     @Test
-    fun batchesSharingATileKeepTheirOwnTextures() {
-        repeat(10) { frame(111, 222) { DrawableSurfaceShape.tileKey(tile, Globe.Offset.Center, it) } }
+    fun batchesOfOneLayerSharingATileKeepTheirOwnTextures() {
+        repeat(10) { frame(layerA to 111, layerA to 222) }
         assertEquals(2, rasterised)
         assertEquals(2, cache.entryCount)
     }
 
     @Test
-    fun aBatchThatComesAndGoesLeavesOneEntryPerPlace() {
+    fun aLayerThatComesAndGoesLeavesTheOthersTexturesAlone() {
         repeat(10) {
-            frame(111, 222) { DrawableSurfaceShape.tileKey(tile, Globe.Offset.Center, it) }
-            frame(333, 111, 222) { DrawableSurfaceShape.tileKey(tile, Globe.Offset.Center, it) }
+            frame(layerA to 111, layerB to 222)
+            frame(layerC to 333, layerA to 111, layerB to 222)
         }
-        assertTrue(cache.entryCount <= 3)
+        assertEquals(3, rasterised, "each batch is rasterised once, whatever is drawn before it")
+        assertEquals(3, cache.entryCount)
     }
 
     @Test
-    fun theKeyTellsTilesOffsetsAndBatchesApart() {
-        val key = DrawableSurfaceShape.tileKey(tile, Globe.Offset.Center, 0)
-        assertEquals(key, DrawableSurfaceShape.tileKey(Sector(tile), Globe.Offset.Center, 0))
-        assertNotEquals(key, DrawableSurfaceShape.tileKey(otherTile, Globe.Offset.Center, 0))
-        assertNotEquals(key, DrawableSurfaceShape.tileKey(tile, Globe.Offset.Right, 0))
-        assertNotEquals(key, DrawableSurfaceShape.tileKey(tile, Globe.Offset.Center, 1))
+    fun theKeyTellsTilesOffsetsGroupsAndBatchesApart() {
+        val key = DrawableSurfaceShape.tileKey(tile, Globe.Offset.Center, layerA, 0)
+        assertEquals(key, DrawableSurfaceShape.tileKey(Sector(tile), Globe.Offset.Center, layerA, 0))
+        assertNotEquals(key, DrawableSurfaceShape.tileKey(otherTile, Globe.Offset.Center, layerA, 0))
+        assertNotEquals(key, DrawableSurfaceShape.tileKey(tile, Globe.Offset.Right, layerA, 0))
+        assertNotEquals(key, DrawableSurfaceShape.tileKey(tile, Globe.Offset.Center, layerB, 0))
+        assertNotEquals(key, DrawableSurfaceShape.tileKey(tile, Globe.Offset.Center, layerA, 1))
+    }
+
+    @Test
+    fun noBatchOfAnOffsetHasTheKeyOfABatchOfAnother() {
+        val keys = HashSet<Long>()
+        for (offset in Globe.Offset.entries) for (batch in 0 until 200) {
+            assertTrue(keys.add(DrawableSurfaceShape.tileKey(tile, offset, layerA, batch)), "$offset batch $batch")
+        }
     }
 }
