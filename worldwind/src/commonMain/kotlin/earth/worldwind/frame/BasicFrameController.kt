@@ -12,12 +12,20 @@ import earth.worldwind.globe.terrain.Terrain
 import earth.worldwind.render.Color
 import earth.worldwind.render.RenderContext
 import earth.worldwind.render.program.BasicShaderProgram
+import earth.worldwind.render.oit.OitTargets
+import earth.worldwind.render.program.OitCompositeProgram
 import earth.worldwind.util.Logger.ERROR
 import earth.worldwind.util.Logger.logMessage
+import earth.worldwind.util.kgl.GL_BLEND
+import earth.worldwind.util.kgl.GL_COLOR_ATTACHMENT0
 import earth.worldwind.util.kgl.GL_COLOR_BUFFER_BIT
+import earth.worldwind.util.kgl.GL_DEPTH_TEST
 import earth.worldwind.util.kgl.GL_DEPTH_STENCIL_ATTACHMENT
 import earth.worldwind.util.kgl.GL_DEPTH_BUFFER_BIT
 import earth.worldwind.util.kgl.GL_FLOAT
+import earth.worldwind.util.kgl.GL_FRAMEBUFFER
+import earth.worldwind.util.kgl.GL_NEAREST
+import earth.worldwind.util.kgl.GL_READ_FRAMEBUFFER
 import earth.worldwind.util.kgl.GL_STENCIL_BUFFER_BIT
 import earth.worldwind.util.kgl.GL_TEXTURE0
 import earth.worldwind.util.kgl.GL_TRIANGLE_STRIP
@@ -120,6 +128,8 @@ open class BasicFrameController: FrameController {
             dc.ensurePickFramebuffer(dc.viewport.width, dc.viewport.height)
             dc.pickFramebuffer.bindFramebuffer(dc)
         }
+        val isOitScene = !dc.isPickMode && dc.oitProgram != null && beginOitScene(dc)
+        if (!dc.isPickMode) dc.oitTargets.noteFrame(dc, isOitScene)
         setViewport(dc)
         clearFrame(dc)
         uploadBuffers(dc)
@@ -140,12 +150,81 @@ open class BasicFrameController: FrameController {
             dc.defaultTexture.bindTexture(dc)
         }
         dc.activeTextureUnit(GL_TEXTURE0)
-        drawDrawables(dc)
+        // An OIT frame draws into the scene framebuffer's depth texture, not the window's depth buffer: drawables that
+        // bias depth in steps of the buffer (DrawableQuadBatch) take its precision for this frame only.
+        val windowDepthBits = dc.depthBits
+        if (isOitScene) dc.depthBits = OitTargets.DEPTH_BITS
+        try {
+            drawDrawables(dc)
+            if (isOitScene) endOitScene(dc)
+        } finally {
+            dc.depthBits = windowDepthBits
+        }
         if (dc.isPickMode) {
             // Skip the depth-to-color blit when no shapes were drawn (most clicks on empty space).
             if (dc.pickedObjects?.count != 0) copyDepthToReadbackFramebuffer(dc)
             resolvePick(dc)
             dc.bindFramebuffer(KglFramebuffer.NONE)
+        }
+    }
+
+    /**
+     * Binds the scene framebuffer of the order-independent transparency pass, so translucent drawables can be depth
+     * tested against the opaque scene, and prepares the pass's per-frame weight parameters. Returns false, leaving the
+     * window bound, when the targets cannot be made; the pass then draws its drawables directly.
+     */
+    protected open fun beginOitScene(dc: DrawContext): Boolean {
+        val width = dc.viewport.width
+        val height = dc.viewport.height
+        if (width <= 0 || height <= 0 || !dc.capabilities.isOitSupported) return false
+        if (!dc.oitTargets.ensure(dc, width, height)) return false
+        if (dc.oitTargets.scene?.bindFramebuffer(dc) != true) return false
+        val m = dc.projection.m
+        val params = dc.oitDepthParams
+        params[0] = m[10].toFloat()
+        params[1] = m[11].toFloat()
+        params[2] = if (m[15] == 1.0 && m[14] == 0.0) 1f else 0f
+        params[3] = (1.0 / dc.oitReferenceDistance.coerceAtLeast(1.0)).toFloat()
+        dc.oitStamp++
+        return true
+    }
+
+    private var isOitCopyFailureLogged = false
+
+    /** Copies the scene framebuffer to the window, colour and alpha as they are. */
+    protected open fun endOitScene(dc: DrawContext) {
+        val scene = dc.oitTargets.scene ?: return
+        val program = dc.oitProgram
+        dc.bindFramebuffer(KglFramebuffer.NONE)
+        val color = scene.getAttachedTexture(GL_COLOR_ATTACHMENT0)
+        dc.activeTextureUnit(GL_TEXTURE0)
+        if (program == null || !program.useProgram(dc) || !color.bindTexture(dc) || !dc.unitSquareBuffer.bindBuffer(dc)) {
+            // Never leave the window without the frame: blit instead (single-sample windows only).
+            if (!isOitCopyFailureLogged) {
+                isOitCopyFailureLogged = true
+                logMessage(ERROR, "BasicFrameController", "endOitScene", "Scene copy fell back to a blit")
+            }
+            dc.gl.bindFramebuffer(GL_READ_FRAMEBUFFER, scene.getFramebufferName(dc))
+            dc.gl.blitFramebuffer(
+                0, 0, dc.viewport.width, dc.viewport.height, 0, 0, dc.viewport.width, dc.viewport.height,
+                GL_COLOR_BUFFER_BIT, GL_NEAREST
+            )
+            // Raw bind: the draw context still has the window cached as bound.
+            dc.gl.bindFramebuffer(GL_FRAMEBUFFER, KglFramebuffer.NONE)
+            return
+        }
+        program.loadMode(OitCompositeProgram.MODE_COPY)
+        program.loadTexScale(dc.viewport.width.toFloat() / color.width, dc.viewport.height.toFloat() / color.height)
+        dc.gl.vertexAttribPointer(0 /*vertexPoint*/, 2, GL_FLOAT, false, 0, 0)
+        dc.gl.disable(GL_DEPTH_TEST)
+        dc.gl.disable(GL_BLEND)
+        try {
+            dc.gl.drawArrays(GL_TRIANGLE_STRIP, 0, 4)
+        } finally {
+            dc.gl.enable(GL_BLEND)
+            dc.gl.enable(GL_DEPTH_TEST)
+            // The next frame renders into the scene colour; do not leave it bound to a sampler unit.
+            dc.defaultTexture.bindTexture(dc)
         }
     }
 

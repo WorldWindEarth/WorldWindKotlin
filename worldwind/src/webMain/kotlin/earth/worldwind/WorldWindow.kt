@@ -339,6 +339,12 @@ open class WorldWindow(
         // Remove all cached WebGL resources, which are now invalid.
         engine.renderResourceCache.clear()
 
+        // Frames are rendered and drawn on the page's thread: capabilities apply at once.
+        engine.capabilitiesListener = { capabilities ->
+            engine.applyCapabilities(capabilities)
+            requestRedraw()
+        }
+
         // Specify the default WorldWind OpenGL state.
         engine.setupDrawContext()
 

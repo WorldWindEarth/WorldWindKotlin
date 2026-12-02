@@ -372,6 +372,9 @@ class JsWebKgl(val gl: WebGLRenderingContext) : WebKgl {
 
     override fun blendFunc(sFactor: Int, dFactor: Int) = gl.blendFunc(sFactor, dFactor)
 
+    override fun blendFuncSeparate(srcRgb: Int, dstRgb: Int, srcAlpha: Int, dstAlpha: Int) =
+        gl.blendFuncSeparate(srcRgb, dstRgb, srcAlpha, dstAlpha)
+
     override fun colorMask(r: Boolean, g: Boolean, b: Boolean, a: Boolean) = gl.colorMask(r, g, b, a)
 
     override fun viewport(x: Int, y: Int, width: Int, height: Int) = gl.viewport(x, y, width, height)
@@ -440,6 +443,9 @@ class JsWebKgl(val gl: WebGLRenderingContext) : WebKgl {
     // MSAA framebuffers and sized internal formats are both WebGL2-core / WebGL1-absent.
     override val supportsMultisampleFBO get() = isWebGL2
     override val supportsSizedTextureFormats get() = isWebGL2
+    // getExtension also enables the extension; not cached, since a restored context needs it enabled again.
+    override val supportsHalfFloatColorBuffer get() = isWebGL2 &&
+            (gl.getExtension("EXT_color_buffer_float") != null || gl.getExtension("EXT_color_buffer_half_float") != null)
     // Both WebGL1 and WebGL2 forbid binding one buffer to two targets; never shared.
     override val supportsSharedElementArrayBuffer get() = false
 

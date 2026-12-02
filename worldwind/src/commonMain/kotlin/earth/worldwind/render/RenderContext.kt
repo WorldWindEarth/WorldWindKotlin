@@ -1,5 +1,6 @@
 package earth.worldwind.render
 
+import earth.worldwind.render.batch.BatchIndexes
 import earth.worldwind.PickedObject
 import earth.worldwind.PickedObjectList
 import earth.worldwind.draw.*
@@ -173,6 +174,14 @@ open class RenderContext {
      */
     var isTerrainReliefEnabled: Boolean = false
     /**
+     * `true` when translucent drawables go to this frame's order-independent transparency pass
+     * ([earth.worldwind.WorldWind.isOitEnabled], [GlCapabilities.isOitSupported], not a pick frame). Snapshotted alongside
+     * [hasShadowLayer].
+     */
+    var isOitActive: Boolean = false
+    /** The frame's OIT pass, created by the first [offerTranslucentDrawable]. */
+    internal var oitPass: DrawableOitPass? = null
+    /**
      * Per-frame flag set by [earth.worldwind.shape.RealtimeSightline.makeDrawable]
      * when a visible sightline is enqueued. Read by `Ogc3dTilesProgram.get` (and any other
      * program that splices [earth.worldwind.layer.sightline.SightlineReceiverGlsl]) to pick
@@ -220,10 +229,62 @@ open class RenderContext {
     private val userProperties = mutableMapOf<Any, Any>()
     val drawablePools = HashMap<KClass<*>, Pool<*>>()
     private var textRenderer = TextRenderer(this)
+    /**
+     * Identifies this context's window to the layers that keep per-window state across frames (batch indexes), so they
+     * can tell windows apart without holding the context itself.
+     */
+    internal val windowKey = Any()
+    /**
+     * Counts the frames this context rendered (picking frames included); advanced by [reset]. Per-frame caches use it
+     * to tell a new frame from another use within the same one.
+     */
+    var frameNumber = 0L
+        private set
+    /** Counts the drawn (not picking) frames this context rendered: the clock batch indexes measure idleness by. */
+    internal var drawnFrameNumber = 0L
+        private set
+    /** The layers' batch indexes holding an index for this window: see [sweepBatchIndexes]. */
+    private val batchIndexes = ArrayList<BatchIndexes<*, *>>()
+    /**
+     * What the window's GL context can do, as [earth.worldwind.WorldWind.applyCapabilities] last set it on this render
+     * thread: [GlCapabilities.NONE] until the window delivers the context's capabilities. Kept across frames.
+     */
+    var capabilities = GlCapabilities.NONE
+        internal set
+    /**
+     * The glyphs this window draws labels from, shared by every layer: see [GlyphAtlas]. One per window, as a render
+     * context is, so the render threads of two windows never share it.
+     */
+    internal val glyphAtlas by lazy {
+        GlyphAtlas(GlyphRasterizer(this), capabilities.maxTextureSize.coerceIn(GlyphAtlas.PAGE_SIZE, GlyphAtlas.MAX_PAGE_SIZE))
+    }
     private val scratchTextCacheKey = TextCacheKey()
     private val scratchVector = Vec3()
 
     val tessellator: GLUtessellator by lazy { GLU.gluNewTess() }
+
+    /** Lets this window sweep [indexes], which just made an index for it. */
+    internal fun registerBatchIndexes(indexes: BatchIndexes<*, *>) {
+        if (!batchIndexes.contains(indexes)) batchIndexes.add(indexes)
+    }
+
+    /**
+     * Ends a drawn frame for the layers' batch indexes: each drops this window's indexes left unused for a while,
+     * whether or not its layer still renders (disabled, or no longer in the layer list), and is forgotten once it holds
+     * none for this window.
+     */
+    internal fun sweepBatchIndexes() {
+        drawnFrameNumber++
+        for (i in batchIndexes.indices.reversed()) {
+            if (!batchIndexes[i].sweep(windowKey, drawnFrameNumber)) batchIndexes.removeAt(i)
+        }
+    }
+
+    /** Drops this window's batch indexes in every layer: the window goes away. Call on the render thread. */
+    internal fun releaseBatchIndexes() {
+        for (i in batchIndexes.indices) batchIndexes[i].release(windowKey)
+        batchIndexes.clear()
+    }
 
     /** Drops all shader programs, releasing each one's GL handles. Called after a GL context loss. */
     fun releaseShaderPrograms(dc: DrawContext) {
@@ -232,6 +293,7 @@ open class RenderContext {
     }
 
     open fun reset() {
+        frameNumber++
         sensorFrameDepthOffset = null
         densityFactor = 1f
         horizonDistance = 0.0
@@ -254,6 +316,8 @@ open class RenderContext {
         shadowSceneBoundsCurrent.clear()
         hasShadowLayer = false
         isTerrainReliefEnabled = false
+        isOitActive = false
+        oitPass = null
         hasActiveSightline = false
         hasGroundCoverageMask = false
         groundCoverageRegions.clear()
@@ -553,7 +617,8 @@ open class RenderContext {
         val buffer = renderResourceCache[key] as? BufferObject
         if (buffer != null && buffer.version < newVersion) {
             val array = arrayBuilder()
-            uploadQueue?.queueBufferUpload(buffer, array, newVersion, onUploaded)
+            val queue = uploadQueue
+            if (queue != null) queue.queueBufferUpload(buffer, array, newVersion, onUploaded) else onUploaded?.invoke()
             renderResourceCache.updateSize(key, bufferGpuFootprint(array.byteCount))
         } else {
             onUploaded?.invoke()
@@ -575,6 +640,24 @@ open class RenderContext {
         contributeShadowSceneBounds(drawable)
         // order by descending squared distance to the viewer
         drawableQueue?.offerDrawable(drawable, DrawableGroup.SHAPE, -cameraDistanceSq)
+    }
+
+    /**
+     * Offers a translucent drawable to the frame's order-independent transparency pass when [isOitActive], and returns
+     * true; otherwise returns false and the caller offers it as before. Drawables offered here draw in any order, with
+     * depth writes off and the OIT blend set by the pass, using the OIT variant of their program
+     * ([earth.worldwind.draw.DrawContext.programFor]). [cameraDistanceSq] is the distance the caller would offer it at
+     * otherwise: a frame whose OIT targets fail on the GL thread draws the pass's drawables directly, sorted by it.
+     */
+    fun offerTranslucentDrawable(drawable: Drawable, cameraDistanceSq: Double): Boolean {
+        if (!isOitActive) return false
+        contributeShadowSceneBounds(drawable)
+        val pass = oitPass ?: DrawableOitPass.obtain(getDrawablePool(DrawableOitPass::class)).also {
+            oitPass = it
+            drawableQueue?.offerDrawable(it, DrawableGroup.SHAPE, -DrawableOitPass.ORDER_DISTANCE_SQ)
+        }
+        pass.addChild(drawable, cameraDistanceSq)
+        return true
     }
 
     /**

@@ -15,7 +15,10 @@ import earth.worldwind.render.buffer.BufferObject
 import earth.worldwind.util.Logger.WARN
 import earth.worldwind.util.Logger.logMessage
 import earth.worldwind.render.buffer.BufferPool
+import earth.worldwind.render.oit.OitTargets
+import earth.worldwind.render.program.AbstractShaderProgram
 import earth.worldwind.render.program.DepthToColorProgram
+import earth.worldwind.render.program.OitCompositeProgram
 import earth.worldwind.util.LruMemoryCache
 import earth.worldwind.util.NumericArray
 import earth.worldwind.util.kgl.*
@@ -185,6 +188,29 @@ open class DrawContext(val gl: Kgl) {
     val groundOverlaySurfaces = mutableListOf<GroundOverlaySurface>()
     /** Draping program; non-null only on frames with [groundOverlaySurfaces]. */
     var surfaceOverlayProgram: earth.worldwind.render.program.SurfaceOverlayProgram? = null
+    /** Composite program of the order-independent transparency pass; non-null only on frames that draw one. */
+    internal var oitProgram: OitCompositeProgram? = null
+    /** Eye distance that scales the OIT weight: the view distance of the frame being drawn. */
+    internal var oitReferenceDistance = 0.0
+    /** True while the order-independent transparency pass draws its translucent drawables. */
+    var isOitPass = false
+        internal set
+    /** Projection m[2][2], m[2][3], orthographic flag and 1 / [oitReferenceDistance] for the OIT weight. */
+    internal val oitDepthParams = FloatArray(4)
+    /** Advances on each frame that draws an OIT pass, so OIT programs upload [oitDepthParams] once per frame. */
+    internal var oitStamp = 0L
+    internal val oitTargets = OitTargets()
+    /**
+     * What the current GL context can do: set when the context is set up, and lowered on the GL thread when a feature
+     * fails on it (see [OitTargets.ensure]). The render thread gets its own copy through the window, never this one.
+     */
+    var capabilities = GlCapabilities.NONE
+        internal set
+    /**
+     * Bits of the depth buffer the frame draws into: drawables bias depth in its steps. The window's, set when the GL
+     * context is created, except while an OIT frame draws into the scene framebuffer ([OitTargets.DEPTH_BITS]).
+     */
+    internal var depthBits = 24
     private var framebuffer = KglFramebuffer.NONE
     private var program = KglProgram.NONE
     private var textureUnit = GL_TEXTURE0
@@ -623,6 +649,9 @@ open class DrawContext(val gl: Kgl) {
         groundCoverageRegions.clear()
         groundOverlaySurfaces.clear()
         surfaceOverlayProgram = null
+        oitProgram = null
+        oitReferenceDistance = 0.0
+        isOitPass = false
         scratchBuffer.fill(0)
         scratchList.clear()
         bufferPool.reset()
@@ -646,6 +675,8 @@ open class DrawContext(val gl: Kgl) {
         sensorFrameDepthFramebufferCache?.release(this)
         sensorFrameDepthTextureCache?.release(this)
         for (slots in gaussianPassFramebufferCache.values) for (framebuffer in slots) framebuffer?.release(this)
+        oitTargets.contextLost(this)
+        capabilities = GlCapabilities.NONE
         unitSquareBufferCache?.release(this)
         rectangleElementsBufferCache?.release(this)
         defaultTextureCache?.release(this)
@@ -733,6 +764,14 @@ open class DrawContext(val gl: Kgl) {
             gl.activeTexture(textureUnit)
         }
     }
+
+    /**
+     * The program a drawable draws with: inside the order-independent transparency pass, the OIT variant of [program]
+     * when it has one; otherwise [program] itself.
+     */
+    @Suppress("UNCHECKED_CAST")
+    internal fun <P : AbstractShaderProgram> programFor(program: P): P =
+        if (isOitPass) program.oitVariant as P? ?: program else program
 
     /**
      * Returns the name of the OpenGL texture 2D object currently bound to the specified multitexture unit.

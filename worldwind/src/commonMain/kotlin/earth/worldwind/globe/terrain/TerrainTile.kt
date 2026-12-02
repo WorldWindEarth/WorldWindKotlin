@@ -40,10 +40,12 @@ open class TerrainTile(sector: Sector, level: Level, row: Int, column: Int): Til
     protected var globeOffset: Globe.Offset? = null
     var sortOrder = 0.0
         protected set
-    // Stable per-tile keys so the cached BufferObject is reused; re-uploads go via version bump.
-    private val pointBufferKey = "TerrainTile.points.$tileKey"
-    private val heightBufferKey = "TerrainTile.heights.$tileKey"
-    private val normalBufferKey = "TerrainTile.normals.$tileKey"
+    // Stable per-tile keys so the cached BufferObject is reused; re-uploads go via version bump. Keyed by tile object,
+    // not by level, row and column: windows sharing one RenderResourceCache tessellate their own tiles, possibly in
+    // another projection, and must not draw each other's points.
+    private val pointBufferKey = BufferKey("TerrainTile.points.$tileKey")
+    private val heightBufferKey = BufferKey("TerrainTile.heights.$tileKey")
+    private val normalBufferKey = BufferKey("TerrainTile.normals.$tileKey")
     private var pointBufferVersion = 0
     private var heightBufferVersion = 0
     private var normalBufferVersion = 0
@@ -258,6 +260,11 @@ open class TerrainTile(sector: Sector, level: Level, row: Int, column: Int): Til
 
     protected open fun updateNormalBufferKey() {
         normalBufferVersion = (++bufferSequence).toInt()
+    }
+
+    /** A cache key equal only to itself; [name] is for logs. */
+    private class BufferKey(private val name: String) {
+        override fun toString() = name
     }
 
     companion object {

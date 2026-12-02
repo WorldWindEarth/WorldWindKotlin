@@ -8,6 +8,11 @@ abstract class AbstractRenderable @JvmOverloads constructor(override var display
     override var pickDelegate: Any? = null
     override var zOrder = 0.0
     private var userProperties: MutableMap<Any, Any>? = null
+    /**
+     * This renderable's slots in the batch indexes ([earth.worldwind.render.batch.BatchCells]) of the layer it is drawn
+     * through, one per index (see [earth.worldwind.render.batch.BatchSlotStore]); null while it is drawn individually.
+     */
+    internal var batchSlots: Any? = null
 
     @Suppress("UNCHECKED_CAST")
     override fun <T> getUserProperty(key: Any) = userProperties?.get(key) as? T

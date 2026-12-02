@@ -65,6 +65,11 @@ open class WorldWindow @JvmOverloads constructor(
     protected val pickQueue = ConcurrentLinkedQueue<Frame>()
     protected var currentFrame: Frame? = null
     protected val mainHandler = Handler(Looper.getMainLooper())
+    /**
+     * Delivers the GL context's capabilities to the main thread. A handler of its own, so [reset] clearing
+     * [mainHandler] never drops them: a context that survives a pause is not set up again.
+     */
+    private val capabilitiesHandler = Handler(Looper.getMainLooper())
     protected var isWaitingForRedraw = false
     /**
      * Control memory consumption and trim render resource cache when system os low on memory
@@ -278,6 +283,15 @@ open class WorldWindow @JvmOverloads constructor(
     }
 
     override fun onSurfaceCreated(unused: GL10, config: EGLConfig) {
+        // The GL thread reads the context's capabilities; frames are rendered on the main thread. Set here rather
+        // than in init, where a subclass's engine is not constructed yet.
+        val engine = engine
+        engine.capabilitiesListener = { capabilities ->
+            capabilitiesHandler.post {
+                engine.applyCapabilities(capabilities)
+                doRequestRedraw()
+            }
+        }
         // Specify the default WorldWind OpenGL state.
         engine.setupDrawContext()
     }
@@ -371,6 +385,8 @@ open class WorldWindow @JvmOverloads constructor(
         // Cancel any in-progress fling and pending VC repeats so the controller doesn't keep this
         // window (and the activity) alive via the Choreographer/Handler retention chain.
         controller.release()
+        // Layers may outlive this window: let their batch indexes of it go now (rendering runs on this thread too).
+        engine.releaseBatches()
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {

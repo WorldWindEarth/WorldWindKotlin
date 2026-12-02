@@ -242,17 +242,27 @@ open class DrawableShadow protected constructor() : Drawable {
      * [ShadowState.CascadeState.intersectsSphere]) so a near-camera shape doesn't waste time
      * rasterising into the far cascade. Casters that don't expose bounds (radius `<= 0`) are
      * dispatched into every cascade — the safe default.
+     *
+     * On a frame with an order-independent transparency pass, the translucent drawables are not in the queue itself
+     * but in the pass's [DrawableOitPass.children]: they are walked too, so translucent shapes still cast shadows.
      */
     protected open fun drawShapeCasters(dc: DrawContext) {
         val queue = dc.drawableQueue ?: return
         val cascade = activeCascade ?: return
         for (i in 0 until queue.count) {
             val drawable = queue.getDrawable(i)
-            if (drawable !is ShadowCaster) continue
-            val center = drawable.shadowCasterCenter
-            if (center != null && !cascade.intersectsSphere(center, drawable.shadowCasterRadius)) continue
-            drawable.drawShadowDepth(dc, this)
+            if (drawable is DrawableOitPass) {
+                val children = drawable.children
+                for (j in 0 until children.count) drawCasterDepth(dc, cascade, children.getDrawable(j))
+            } else drawCasterDepth(dc, cascade, drawable)
         }
+    }
+
+    private fun drawCasterDepth(dc: DrawContext, cascade: ShadowState.CascadeState, drawable: Drawable?) {
+        if (drawable !is ShadowCaster) return
+        val center = drawable.shadowCasterCenter
+        if (center != null && !cascade.intersectsSphere(center, drawable.shadowCasterRadius)) return
+        drawable.drawShadowDepth(dc, this)
     }
 
     /**
