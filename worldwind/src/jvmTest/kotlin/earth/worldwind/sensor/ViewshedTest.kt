@@ -324,6 +324,35 @@ class ViewshedTest {
     }
 
     @Test
+    fun aRangeOverMoreTilesThanTheCacheHoldsIsTruncatedAndSettles() = runBlocking {
+        val globe = globeWith { _, _ -> plain }
+        // The 4 km range lies over four tiles or more, the cache holds two
+        val tiles = DemTileCache(globe, this, resolutionMeters = 30.0, capacity = 2)
+        val engine = ViewshedEngine(tiles, this)
+        val sensor = sensor(altitude = 100.0, depression = 10.0)
+        var delivered = 0
+        engine.add(sensor) { delivered++ }
+        withTimeout(30_000) { while (engine.update()) delay(5) }
+        val viewshed = engine.viewshed(sensor)!!
+        assertTrue(viewshed.isTruncated)
+        assertTrue(viewshed.isComplete, "complete with the tiles it can have")
+        assertTrue(viewshed.seenAt(500.0), "the ground near the sensor is swept")
+        // Settled: no further sweeps, and no tile pushed out and read again
+        val sweeps = delivered
+        val generation = tiles.generation
+        repeat(10) { assertFalse(engine.update()); delay(5) }
+        assertEquals(sweeps, delivered, "a truncated viewshed is not swept again")
+        assertEquals(generation, tiles.generation, "its tiles stay in the cache")
+        engine.clear()
+    }
+
+    @Test
+    fun aRangeTheCacheHoldsIsNotTruncated() = runBlocking {
+        val viewshed = solve(globeWith { _, _ -> plain }, sensor(altitude = 100.0, depression = 10.0))
+        assertFalse(viewshed.isTruncated)
+    }
+
+    @Test
     fun tileColumnsWrapAroundTheAntimeridian() = runBlocking {
         val tiles = DemTileCache(globeWith { _, _ -> plain }, this, resolutionMeters = 30.0)
         val last = tiles.columnOf(179.999)

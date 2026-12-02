@@ -69,6 +69,13 @@ class Viewshed(
     val isComplete: Boolean,
     /** The tile cache generation the elevations were read at. */
     val generation: Long,
+    /**
+     * True when the tiles under the sensor's range are more than the tile cache holds
+     * ([DemTileCache.capacity]): the sweep then has only the tiles nearest the sensor, and the
+     * ground past them is left out, neither seen nor hidden. Such a viewshed is still complete
+     * once those tiles are loaded. A larger cache or coarser tiles take the whole range in.
+     */
+    val isTruncated: Boolean = false,
 ) {
     private var mask: ViewshedMask? = null
 
@@ -106,6 +113,8 @@ class ViewshedInput internal constructor(
     val binLength: Double,
     val isComplete: Boolean,
     val generation: Long,
+    /** Whether the cache could not hold every tile under the range, and only the nearest were taken. */
+    val isTruncated: Boolean,
 )
 
 /**
@@ -131,7 +140,12 @@ class ViewshedSolver(val tiles: DemTileCache) {
     var maxColumns = 4096
     var maxBins = 8192
 
-    /** Main thread: sizes the sweep and snapshots the tiles under the sensor's range disc, requesting the missing ones. */
+    /**
+     * Main thread: sizes the sweep and snapshots the tiles under the sensor's range disc, requesting
+     * the missing ones. When they are more than the cache holds, only the nearest to the sensor that
+     * fit are taken: asking for them all would have each new tile push out one the same sweep needs,
+     * and the sweep would never be complete.
+     */
     fun prepare(sensor: Sensor): ViewshedInput {
         val copy = Sensor(
             Position(sensor.position), sensor.azimuth, sensor.depression, sensor.horizontalFov, sensor.verticalFov,
@@ -151,16 +165,49 @@ class ViewshedSolver(val tiles: DemTileCache) {
         val lonRadius = radiusDegrees / max(cos(lat0 * DEG), 1e-3)
         val snapshot = HashMap<Long, DemTile>()
         var complete = true
-        for (r in tiles.rowOf(lat0 - radiusDegrees)..tiles.rowOf(lat0 + radiusDegrees)) {
-            for (c in tiles.columnsOf(lon0 - lonRadius, lon0 + lonRadius)) {
+        val firstRow = tiles.rowOf(lat0 - radiusDegrees)
+        val rowCount = tiles.rowOf(lat0 + radiusDegrees) - firstRow + 1
+        val tileColumns = tiles.columnsOf(lon0 - lonRadius, lon0 + lonRadius)
+        val truncated = rowCount.toLong() * tileColumns.size > tiles.capacity
+        if (!truncated) {
+            for (r in firstRow until firstRow + rowCount) for (c in tileColumns) {
+                val tile = tiles.tile(r, c)
+                if (tile == null) complete = false else snapshot[key(r, c)] = tile
+            }
+        } else {
+            // Nearest first: each is a tile's distance in whole metres above its place in the grid
+            val nearest = LongArray(rowCount * tileColumns.size) { index ->
+                val r = firstRow + index / tileColumns.size
+                val c = tileColumns[index % tileColumns.size]
+                (tileDistance(lat0, lon0, r, c).toLong() shl 32) or index.toLong()
+            }
+            nearest.sort()
+            for (k in 0 until tiles.capacity) {
+                val index = (nearest[k] and 0xFFFFFFFFL).toInt()
+                val r = firstRow + index / tileColumns.size
+                val c = tileColumns[index % tileColumns.size]
                 val tile = tiles.tile(r, c)
                 if (tile == null) complete = false else snapshot[key(r, c)] = tile
             }
         }
         return ViewshedInput(
             copy, snapshot, tiles::rowOf, tiles::columnOf, cell, radius,
-            columns, bins, start, span / columns, range / bins, complete, tiles.generation,
+            columns, bins, start, span / columns, range / bins, complete, tiles.generation, truncated,
         )
+    }
+
+    /** Metres from a location to the nearest point of a tile, 0 inside it; near enough for ordering tiles. */
+    private fun tileDistance(latitudeDegrees: Double, longitudeDegrees: Double, row: Int, column: Int): Double {
+        val size = tiles.tileDegrees
+        val south = row * size - 90.0 - latitudeDegrees
+        val dLat = if (south > 0.0) south else min(south + size, 0.0)
+        // The tile's west edge from the location, the short way round
+        var west = column * size - 180.0 - longitudeDegrees
+        west -= 360.0 * floor((west + 180.0) / 360.0)
+        val dLon = if (west > 0.0) min(west, 360.0 - west - size) else min(west + size, 0.0)
+        val y = dLat * DemTileCache.METERS_PER_DEGREE
+        val x = dLon * DemTileCache.METERS_PER_DEGREE * cos(latitudeDegrees * DEG)
+        return sqrt(x * x + y * y)
     }
 
     /** Any thread: the sweep and the contours. */
@@ -200,7 +247,8 @@ class ViewshedSolver(val tiles: DemTileCache) {
                 val lat = asin(sinLat0 * cosSigma + cosLat0 * sinSigma * cosAz)
                 val lon = lon0 + atan2(sinAz * sinSigma * cosLat0, cosSigma - sinLat0 * sin(lat))
                 val height = elevation(input, lat / DEG, lon / DEG)
-                if (height == null) { complete = false; continue }
+                // A truncated sweep has no tile past its nearest ones, and is not waiting for any
+                if (height == null) { if (!input.isTruncated) complete = false; continue }
                 // Height over the sensor's horizontal plane, the ground dropping away with the curvature
                 val dz = height - alt0 - s * s / (2.0 * radius)
                 val angle = atan2(dz, s)
@@ -243,7 +291,7 @@ class ViewshedSolver(val tiles: DemTileCache) {
         val frameEdges = frameRuns(rings).map { run -> run.map(::position) }
         return Viewshed(
             sensor, columns, bins, input.startAzimuth, input.columnAngle, input.binLength, seen, margin, limiter,
-            hiddenMargin, regions, terrainEdges, frameEdges, complete, input.generation,
+            hiddenMargin, regions, terrainEdges, frameEdges, complete, input.generation, input.isTruncated,
         )
     }
 

@@ -86,7 +86,9 @@ class DemTile internal constructor(
  * @param resolutionMeters intended post spacing; sized to the elevation source, finer only costs memory
  * @param cellsPerTile cells per tile side, a power of two; 256 at 30 m is a tile of about 7.7 km
  * @param capacity tiles kept before the least recently used is dropped; each costs about
- * `cellsPerTile² × 5.3` bytes (posts plus pyramid), about 350 KB at 256
+ * `cellsPerTile² × 5.3` bytes (posts plus pyramid), about 350 KB at 256. It bounds how much ground
+ * one viewshed can take in: 64 tiles of 7.7 km are a range of 20 to 30 km, less away from the
+ * equator, and a longer one is truncated to its nearest tiles ([Viewshed.isTruncated])
  */
 class DemTileCache(
     val globe: Globe,
