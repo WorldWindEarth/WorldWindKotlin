@@ -55,6 +55,7 @@ class SensorFootprintFragment: BasicGlobeFragment() {
         sheet.toggles(
             Triple("Frame", t.isFrameShown) { t.isFrameShown = it },
             Triple("Straight sides", t.isStraightSidesShown) { t.isStraightSidesShown = it },
+            Triple("Elevation outline", t.isElevationOutlineShown) { t.isElevationOutlineShown = it },
             Triple("Occlusion", t.isOcclusionEnabled) { t.isOcclusionEnabled = it },
         )
         sheet.layerRow(
