@@ -40,6 +40,8 @@ class ShapeCellsTest {
     fun setUp() {
         val globe = Globe()
         rc = RenderContext()
+        // Batching frames always have an OIT pass (see RenderableLayer).
+        rc.isOitAvailable = true
         rc.globe = globe
         rc.globeState = globe.state
         rc.camera = Camera()

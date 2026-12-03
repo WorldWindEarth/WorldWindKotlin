@@ -22,13 +22,15 @@ open class RenderableLayer @JvmOverloads constructor(displayName: String? = null
      * Draws this layer's placemarks (icons, labels and leaders) and labels in batches, one per spatial cell:
      * per-placemark work is cached across frames and done on the GPU, quads sharing a texture are drawn with one draw call per cell, and
      * cells out of view are skipped without touching their placemarks, nor running their level-of-detail selectors.
-     * Labels are drawn as icons, from their text images packed in an atlas shared by the window's layers. Placemarks
-     * drawn on top of everything or without an image are still drawn individually, as are
-     * translucent icons, labels and leaders and ones without the depth test unless
-     * [earth.worldwind.WorldWind.isOitEnabled] blends them in the order-independent transparency pass; so are labels
-     * whose text image finds no room in the atlas. A label is batched as a placemark's label is, and drawn
-     * individually in the same cases, or when drawn on top of everything or with a depth offset of its own. Picking frames draw placemarks individually, only those in cells that intersect the pick frustum. Each
-     * window, and each copy of a continuous 2D map, is batched on its own. Off by default.
+     * Labels are drawn as icons, from their text images packed in an atlas shared by the window's layers. Batching
+     * runs only in windows that draw the order-independent transparency pass ([earth.worldwind.WorldWind.isOitEnabled]
+     * and [earth.worldwind.draw.GlCapabilities.isOitSupported]), which blends translucent icons, labels and leaders and
+     * ones without the depth test; elsewhere every placemark and label is drawn individually. Placemarks drawn on top
+     * of everything or without an image are always drawn individually, as are labels whose text image finds no room in
+     * the atlas. A label is batched as a placemark's label is, and drawn individually in the same cases, or when drawn
+     * on top of everything or with a depth offset of its own. Picking frames draw placemarks individually, only those
+     * in cells that intersect the pick frustum. Each window, and each copy of a continuous 2D map, is batched on its
+     * own. Off by default.
      *
      * A batched placemark keeps the outcome of its [earth.worldwind.shape.Placemark.LevelOfDetailSelector] and
      * attributes while their inputs hold (its position, camera distance within 2 %, highlight state, attribute
@@ -49,9 +51,9 @@ open class RenderableLayer @JvmOverloads constructor(displayName: String? = null
      * Groups this layer's static paths and polygons in spatial cells and skips every shape of a cell out of view
      * without touching it. Shapes in view keep the layer's order: the static, untextured ones of each cell are drawn
      * from shared buffers, one surface drawable per cell for surface shapes and a few drawables per cell for 3D ones,
-     * instead of one or two drawables per shape. 3D shapes without the depth test, while a shadow layer or a sightline
-     * is active, or with a translucent part unless [earth.worldwind.WorldWind.isOitEnabled] blends it in the
-     * order-independent transparency pass, render on their own, as do textured shapes, surface shapes crossing the
+     * instead of one or two drawables per shape. Like placemark batching, it runs only in windows that draw the
+     * order-independent transparency pass, which blends translucent parts. 3D shapes without the depth test, or while
+     * a shadow layer or a sightline is active, render on their own, as do textured shapes, surface shapes crossing the
      * antimeridian and a shape whose geometry keeps changing. A shape changed in place while its cell is out of view is
      * seen within a few frames. Dynamic shapes, and every shape of a dynamic layer, are not grouped. Picking renders
      * every shape on its own. Each window, and each copy of a continuous 2D map, is grouped on its own. Off by default.
@@ -151,10 +153,13 @@ open class RenderableLayer @JvmOverloads constructor(displayName: String? = null
     override fun iterator() = renderables.iterator()
 
     override fun doRender(rc: RenderContext) {
-        val cells = if (isPlacemarkBatching) {
+        // Batches blend what is translucent in the OIT pass: without one, everything draws individually. A window that
+        // stops batching drops its indexes after a while (see BatchIndexes).
+        val canBatch = rc.isOitAvailable
+        val cells = if (isPlacemarkBatching && canBatch) {
             (placemarkIndexes ?: BatchIndexes(::QuadCells).also { placemarkIndexes = it }).indexFor(rc)
         } else null
-        val shapes = if (isShapeBatching && !isDynamic) {
+        val shapes = if (isShapeBatching && canBatch && !isDynamic) {
             (shapeIndexes ?: BatchIndexes(::ShapeCells).also { shapeIndexes = it }).indexFor(rc)
         } else null
         val isPick = rc.isPickMode

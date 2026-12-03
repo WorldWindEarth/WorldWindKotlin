@@ -35,6 +35,7 @@ class QuadCellsTest {
     private val image = ImageSource.fromUrlString("https://example.invalid/icon.png")
 
     private fun window(globe: Globe = Globe()) = RenderContext().also {
+        it.isOitAvailable = true
         it.globe = globe
         it.globeState = globe.state
         it.camera = Camera()
@@ -119,6 +120,18 @@ class QuadCellsTest {
     }
 
     @Test
+    fun withoutAnOitPassNothingIsBatched() {
+        // Batches blend what is translucent in the OIT pass: a window without one draws every placemark individually.
+        val rc = window().apply { isOitAvailable = false }
+        val placemark = placemark()
+        frame(rc, RenderableLayer().apply {
+            isPlacemarkBatching = true
+            addRenderable(placemark)
+        })
+        assertNull(slot(placemark), "no index, no slot")
+    }
+
+    @Test
     fun plainIconsAreBatchedAndOthersDrawnIndividually() {
         val rc = window()
         val plain = placemark()
@@ -142,7 +155,9 @@ class QuadCellsTest {
         assertTrue(assertNotNull(slot(plain)).isVisible)
         assertTrue(assertNotNull(slot(labelled)).isVisible, "an opaque, depth-tested label is batched with its icon")
         assertTrue(assertNotNull(slot(billboardedLabel)).isVisible, "a billboarded one too, raised with its icon")
-        for (placemark in listOf(translucentLabel, onTop, translucent, optedOut)) {
+        assertTrue(assertNotNull(slot(translucentLabel)).isVisible, "translucent ones blend in the OIT pass")
+        assertTrue(assertNotNull(slot(translucent)).isVisible)
+        for (placemark in listOf(onTop, optedOut)) {
             assertFalse(assertNotNull(slot(placemark)).isVisible, "drawn individually, hidden in the batch")
         }
 
@@ -151,7 +166,7 @@ class QuadCellsTest {
     @Test
     fun translucentIconsAreBatchedOnFramesWithAnOitPass() {
         // A new window: the test frustum culls a cell once its first frame gave it bounds.
-        val rc = window().apply { isOitActive = true }
+        val rc = window()
         val translucent = placemark().apply { attributes.imageColor = Color(1f, 1f, 1f, 0.5f) }
         val untested = placemark().apply { attributes.isDepthTest = false }
         frame(rc, RenderableLayer().apply {

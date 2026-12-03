@@ -44,6 +44,8 @@ class QuadBatchOrderTest {
     fun setUp() {
         val globe = Globe()
         rc = RenderContext()
+        // Batching frames always have an OIT pass (see RenderableLayer).
+        rc.isOitAvailable = true
         rc.globe = globe
         rc.globeState = globe.state
         rc.camera = Camera()
@@ -113,10 +115,11 @@ class QuadBatchOrderTest {
             mapOf(beyond to farSq * 1.5, between to (nearSq + farSq) / 2, nearer to nearSq / 2, highlighted to 0.0)
         )
         val opaque = order.passes(DrawableQuadBatch.ALPHA_PASS_OPAQUE).single()
-        val soft = order.passes(DrawableQuadBatch.ALPHA_PASS_SOFT).single()
-        assertTrue(opaque < soft)
+        val oit = order.indexOfFirst { it is DrawableOitPass }
+        assertEquals(listOf(DrawableQuadBatch.ALPHA_PASS_SOFT), order.oitPasses(), "soft texels in the OIT pass")
+        assertTrue(opaque < oit)
         for (shape in listOf(beyond, between, nearer)) assertTrue(order.indexOf(shape) < opaque, "$shape before the batch")
-        assertTrue(order.indexOf(highlighted) > soft, "always-on-top placemarks: drawn over the batch")
+        assertTrue(order.indexOf(highlighted) > oit, "always-on-top placemarks: drawn over the batch")
     }
 
     @Test
@@ -134,31 +137,23 @@ class QuadBatchOrderTest {
 
     @Test
     fun everyOpaquePassDrawsBeforeAnySoftPass() {
-        // A soft edge must blend over every opaque icon behind it, whichever batch that icon is in; and a soft pass
-        // never writes depth, so an opaque icon drawn after it would cover it.
+        // A soft edge must blend over every opaque icon behind it, whichever batch that icon is in: the OIT pass that
+        // holds the soft texels draws after every batch's opaque texels.
         val highlighted = Marker("highlighted")
         val order = drawOrder(
             listOf(listOf(placemark(50.45)), listOf(placemark(46.0)), listOf(placemark(48.0))),
             mapOf(highlighted to 0.0)
         )
         val opaque = order.passes(DrawableQuadBatch.ALPHA_PASS_OPAQUE)
-        val soft = order.passes(DrawableQuadBatch.ALPHA_PASS_SOFT)
+        val oit = order.indexOfFirst { it is DrawableOitPass }
         assertEquals(3, opaque.size)
-        assertEquals(3, soft.size)
-        assertTrue(opaque.max() < soft.min(), "order: $order")
-        assertTrue(order.indexOf(highlighted) > soft.max(), "always-on-top placemarks: drawn over both passes")
+        assertEquals(List(3) { DrawableQuadBatch.ALPHA_PASS_SOFT }, order.oitPasses())
+        assertTrue(opaque.max() < oit, "order: $order")
+        assertTrue(order.indexOf(highlighted) > oit, "always-on-top placemarks: drawn over both passes")
     }
 
     @Test
-    fun withoutOitTranslucentAndUntestedIconsAreNotDrawnByTheBatch() {
-        // Their placemarks are drawn individually (see Placemark.renderBatched): the batch offers none of their runs.
-        val order = drawOrder(listOf(listOf(placemark(48.0, alpha = 0.5f), placemark(47.0, isDepthTest = false))))
-        assertTrue(order.none { it is DrawableQuadBatch }, "order: $order")
-    }
-
-    @Test
-    fun withOitSoftTexelsAndTranslucentIconsGoToTheOitPass() {
-        rc.isOitActive = true
+    fun softTexelsAndTranslucentIconsGoToTheOitPass() {
         val order = drawOrder(
             listOf(listOf(placemark(50.45), placemark(48.0, alpha = 0.5f), placemark(47.0, isDepthTest = false)))
         )

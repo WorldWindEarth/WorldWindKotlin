@@ -142,10 +142,9 @@ internal class ShapeBatch3D(cell: ShapeCell) : ShapeBatch(cell) {
         state.enableLighting = isLit
         state.depthOffset = depthOffset
         drawables[key] = drawable
-        // Translucent drawables exist only on frames with an OIT pass (see AbstractShape.prepareBatched).
-        if (!isTranslucent || !rc.offerTranslucentDrawable(drawable, OPAQUE_ORDER_DISTANCE_SQ)) {
-            rc.offerShapeDrawable(drawable, OPAQUE_ORDER_DISTANCE_SQ)
-        }
+        // Batching frames always have an OIT pass (see RenderableLayer.isShapeBatching).
+        if (isTranslucent) rc.offerTranslucentDrawable(drawable, OPAQUE_ORDER_DISTANCE_SQ)
+        else rc.offerShapeDrawable(drawable, OPAQUE_ORDER_DISTANCE_SQ)
         return drawable
     }
 

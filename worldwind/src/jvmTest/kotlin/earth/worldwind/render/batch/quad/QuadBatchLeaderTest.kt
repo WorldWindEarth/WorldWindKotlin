@@ -38,6 +38,8 @@ class QuadBatchLeaderTest {
     fun setUp() {
         val globe = Globe()
         rc = RenderContext()
+        // Batching frames always have an OIT pass (see RenderableLayer).
+        rc.isOitAvailable = true
         rc.globe = globe
         rc.globeState = globe.state
         rc.camera = Camera()
@@ -106,7 +108,6 @@ class QuadBatchLeaderTest {
 
     @Test
     fun aTranslucentLeaderBlendsInTheOitPass() {
-        rc.isOitActive = true
         val (cells, batch) = setUpBatch()
         val placemark = placemark(alpha = 0.5f)
         val drawable = assertNotNull(frame(cells, batch, placemark))

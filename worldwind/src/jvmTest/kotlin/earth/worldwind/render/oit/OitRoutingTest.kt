@@ -40,7 +40,7 @@ class OitRoutingTest {
 
     @Test
     fun activeOitOffersOnePassHoldingEveryTranslucentDrawable() {
-        rc.isOitActive = true
+        rc.isOitAvailable = true
         assertTrue(rc.offerTranslucentDrawable(NoopDrawable(), 1.0))
         assertTrue(rc.offerTranslucentDrawable(NoopDrawable(), 1.0))
         assertEquals(1, queue.count, "one pass in the frame queue")
@@ -51,7 +51,7 @@ class OitRoutingTest {
 
     @Test
     fun passSortsAfterShapesAndBeforeAlwaysOnTop() {
-        rc.isOitActive = true
+        rc.isOitAvailable = true
         val near = NoopDrawable()
         val far = NoopDrawable()
         val alwaysOnTop = NoopDrawable()
@@ -70,7 +70,7 @@ class OitRoutingTest {
     /** Shadow, sightline and probe passes rely on this: translucent drawables are the pass's children. */
     @Test
     fun translucentDrawablesAreChildrenOfThePass() {
-        rc.isOitActive = true
+        rc.isOitAvailable = true
         val opaque = NoopDrawable()
         val translucent = NoopDrawable()
         rc.offerShapeDrawable(opaque, 1.0)
@@ -85,7 +85,7 @@ class OitRoutingTest {
     /** A pass that cannot draw OIT sorts its children back to front, as they would have been offered outside it. */
     @Test
     fun childrenSortBackToFrontByTheirOfferedDistance() {
-        rc.isOitActive = true
+        rc.isOitAvailable = true
         val near = NoopDrawable()
         val far = NoopDrawable()
         val middle = NoopDrawable()

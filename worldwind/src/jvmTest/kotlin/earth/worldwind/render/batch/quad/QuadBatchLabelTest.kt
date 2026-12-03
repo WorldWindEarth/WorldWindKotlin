@@ -45,6 +45,8 @@ class QuadBatchLabelTest {
     fun setUp() {
         val globe = Globe()
         rc = RenderContext()
+        // Batching frames always have an OIT pass (see RenderableLayer).
+        rc.isOitAvailable = true
         rc.globe = globe
         rc.globeState = globe.state
         rc.camera = Camera()
@@ -63,7 +65,7 @@ class QuadBatchLabelTest {
     private fun imageOf(placemark: Placemark) =
         assertNotNull(rc.labelAtlas.image(rc, placemark.label!!, placemark.attributes.labelAttributes))
 
-    private fun modeOf(placemark: Placemark) = assertNotNull(Label.batchMode(rc, placemark.attributes.labelAttributes))
+    private fun modeOf(placemark: Placemark) = Label.batchMode(rc, placemark.attributes.labelAttributes)
 
     /** One frame: the label is shown unless the state is reused; returns the queued opaque batch drawable. */
     private fun frame(cells: QuadCells, batch: QuadBatch, placemark: Placemark): DrawableQuadBatch? {
@@ -243,7 +245,6 @@ class QuadBatchLabelTest {
 
     @Test
     fun withOitTheSoftLabelTexelsBlendInTheOitPassAndTheCoresStayOpaque() {
-        rc.isOitActive = true
         val (cells, batch) = setUpBatch()
         val placemark = placemark()
         val opaque = assertNotNull(frame(cells, batch, placemark))
@@ -257,10 +258,9 @@ class QuadBatchLabelTest {
     }
 
     @Test
-    fun translucentTextIsBatchedOnlyWithOitAndDrawsWhollyInIt() {
+    fun translucentTextDrawsWhollyInTheOitPass() {
         val translucent = placemark().apply { attributes.labelAttributes.textColor = Color(1f, 1f, 1f, 0.5f) }
-        assertEquals(null, Label.batchMode(rc, translucent.attributes.labelAttributes), "without OIT: sorted")
-        rc.isOitActive = true
+
         val (cells, batch) = setUpBatch()
         frame(cells, batch, translucent)
         val label = cells.slotOf(translucent)!!.label!!

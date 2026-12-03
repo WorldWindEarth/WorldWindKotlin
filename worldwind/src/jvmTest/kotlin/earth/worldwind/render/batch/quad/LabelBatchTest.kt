@@ -38,6 +38,8 @@ class LabelBatchTest {
     fun setUp() {
         val globe = Globe()
         rc = RenderContext()
+        // Batching frames always have an OIT pass (see RenderableLayer).
+        rc.isOitAvailable = true
         rc.globe = globe
         rc.globeState = globe.state
         rc.camera = Camera()
@@ -59,7 +61,7 @@ class LabelBatchTest {
         cells.beginFrame(rc)
         batch.beginFrame(rc)
         batch.resolvePlacePoint(rc, label, Vec3())
-        batch.updateLabel(rc, label, label.attributes, imageOf(label), assertNotNull(Label.batchMode(rc, label.attributes)))
+        batch.updateLabel(rc, label, label.attributes, imageOf(label), Label.batchMode(rc, label.attributes))
         batch.endFrame(rc)
         val queue = rc.drawableQueue!!
         return (0 until queue.count).mapNotNull { queue.getDrawable(it) as? DrawableQuadBatch }
@@ -125,6 +127,8 @@ class LabelBatchTest {
         // Rendered ahead, so the batch draws the text although the test frustum does not hold the label's point.
         imageOf(plain)
         imageOf(shaped)
+        imageOf(translucent)
+        imageOf(untested)
         val layer = RenderableLayer().apply {
             isPlacemarkBatching = true
             addAllRenderables(listOf(plain, onTop, ownDepthOffset, translucent, untested, shaped, optedOut))
@@ -132,15 +136,16 @@ class LabelBatchTest {
         rc.currentLayer = layer
         layer.render(rc)
         fun slot(label: Label) = BatchSlotStore.first(label.batchSlots) as QuadBatch.Slot?
-        for (label in listOf(plain, shaped)) assertTrue(assertNotNull(slot(label)).isVisible, "${label.text}: batched")
-        for (label in listOf(onTop, ownDepthOffset, translucent, untested, optedOut)) {
+        for (label in listOf(plain, shaped, translucent, untested)) {
+            assertTrue(assertNotNull(slot(label)).isVisible, "${label.text}: batched")
+        }
+        for (label in listOf(onTop, ownDepthOffset, optedOut)) {
             assertFalse(assertNotNull(slot(label)).isVisible, "${label.text}: drawn individually, hidden in the batch")
         }
     }
 
     @Test
-    fun withOitTranslucentLabelsAndLabelsWithoutTheDepthTestAreBatchedToo() {
-        rc.isOitActive = true
+    fun translucentLabelsAndLabelsWithoutTheDepthTestBlendInTheOitPass() {
         val translucent = label().apply { attributes.textColor = Color(1f, 1f, 1f, 0.5f) }
         val untested = label().apply { attributes.isDepthTest = false }
         imageOf(translucent)

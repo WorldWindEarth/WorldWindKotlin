@@ -232,7 +232,7 @@ open class Placemark @JvmOverloads constructor(
             batch.recordFrameState(rc, this, QuadBatch.LOD_HIDDEN)
             return
         }
-        if (canDrawBatched(rc) && isBatchableThisFrame(rc) && prepareBatchedLabel(rc, batch)) {
+        if (canDrawBatched(rc) && prepareBatchedLabel(rc, batch)) {
             if (mustDrawLeader(rc)) batch.updateLeader(rc, this, activeAttributes) else batch.hideLeader(this)
             batch.update(rc, this, activeAttributes)
             batch.recordFrameState(rc, this, QuadBatch.LOD_BATCHED)
@@ -253,23 +253,10 @@ open class Placemark @JvmOverloads constructor(
     protected open fun canDrawBatched(rc: RenderContext) = !isAlwaysOnTop && activeAttributes.imageSource != null
 
     /**
-     * Whether the batch can draw this frame's icon and leader: opaque and depth tested, unless the frame has an
-     * order-independent transparency pass to blend them in.
-     */
-    private fun isBatchableThisFrame(rc: RenderContext): Boolean {
-        if (rc.isOitActive) return true
-        if (!activeAttributes.isDepthTest || isTranslucent(rc, activeAttributes)) return false
-        if (!mustDrawLeader(rc)) return true
-        val leader = activeAttributes.leaderAttributes
-        return leader.isDepthTest && leader.outlineColor.alpha * rc.currentLayer.opacity >= 1f
-    }
-
-    /**
      * Shows or hides this frame's label in [batch], as [drawIndividually] would draw it: only in range, and only once
      * its text is rendered, which happens when the place point is in the frustum. False when the batch cannot draw the
-     * label, and the placemark must be drawn individually: a translucent label or one without the depth test needs
-     * sorting on a frame without an order-independent transparency pass ([Label.batchMode]), or its text image finds
-     * no room in the window's label atlas. A billboarded placemark's label is raised with its icon by the batch.
+     * label, and the placemark must be drawn individually: its text image finds no room in the window's label atlas.
+     * A billboarded placemark's label is raised with its icon by the batch.
      */
     private fun prepareBatchedLabel(rc: RenderContext, batch: QuadBatch): Boolean {
         val text = label
@@ -278,7 +265,7 @@ open class Placemark @JvmOverloads constructor(
             return true
         }
         val attributes = activeAttributes.labelAttributes
-        val mode = Label.batchMode(rc, attributes) ?: return false
+        val mode = Label.batchMode(rc, attributes)
         val image = rc.labelAtlas.image(rc, text, attributes, rc.frustum.containsPoint(placePoint)) ?: return false
         if (image === LabelAtlas.PENDING) {
             batch.hideLabel(this, isPending = true)

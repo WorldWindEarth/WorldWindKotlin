@@ -69,7 +69,7 @@ internal class QuadCells(offset: Globe.Offset = Globe.Offset.Center) :
      * The fixed draw order of the run of labels from label atlas [page] in [mode]: after every icon run, so a label
      * draws over its own icon at the same depth, as the individual path draws it after the icon.
      */
-    fun labelRunOrder(page: Int, mode: Int) = LABEL_RUN_ORDER + page.toLong() * QuadBatch.MODE_COUNT + mode
+    fun labelRunOrder(page: Int, mode: Int) = LABEL_RUN_ORDER + QuadBatch.labelRunKey(page, mode)
 
     /** The size of the window's label atlas pages, for the labels' texture coordinates; set with the first label. */
     var labelPageSize = 1

@@ -66,6 +66,8 @@ class SurfaceShapeBatchTest {
         RenderContext.maxAssemblyTimeMillis = 1_000_000L
         val globe = Globe()
         rc = RenderContext()
+        // Batching frames always have an OIT pass (see RenderableLayer).
+        rc.isOitAvailable = true
         rc.globe = globe
         rc.globeState = globe.state
         rc.camera = Camera()

@@ -628,7 +628,7 @@ open class WorldWind @JvmOverloads constructor(
         rc.hasShadowLayer = shadowLayer?.isEnabled == true
         // Raw knob, not the terminator-faded value: normals must stay ready as the fade rises.
         rc.isTerrainReliefEnabled = rc.hasShadowLayer && shadowLayer!!.terrainLambert > 0f
-        rc.isOitActive = isOitEnabled && rc.capabilities.isOitSupported && !pickMode
+        rc.isOitAvailable = isOitEnabled && rc.capabilities.isOitSupported
 
         // The depth-as-color shader program is only needed for the pick pass to reconstruct
         // Cartesian points from the depth buffer, so allocate it lazily and only on pick frames.

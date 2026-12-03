@@ -129,14 +129,13 @@ open class Label @JvmOverloads constructor(
         internal fun isOitText(attributes: TextAttributes, opacity: Float) = attributes.textColor.alpha * opacity < 1f
 
         /**
-         * The [QuadBatch] run mode a label drawn with [attributes] takes this frame, by the rule of icons: opaque text
-         * drawn with the depth test always ([QuadBatch.MODE_OPAQUE]); translucent text ([isOitText]) or text drawn
-         * without the depth test only on frames with an order-independent transparency pass, where it blends in any
-         * order. Null when the label must be drawn individually, sorted.
+         * The [QuadBatch] run mode of a label drawn with [attributes], by the rule of icons: opaque text drawn with the
+         * depth test ([QuadBatch.MODE_OPAQUE]); translucent text ([isOitText]) or text drawn without the depth test
+         * blends in the order-independent transparency pass, which batching frames always have.
          */
         internal fun batchMode(rc: RenderContext, attributes: TextAttributes) = when {
-            !attributes.isDepthTest -> if (rc.isOitActive) QuadBatch.MODE_NO_DEPTH_TEST else null
-            isOitText(attributes, rc.currentLayer.opacity) -> if (rc.isOitActive) QuadBatch.MODE_TRANSLUCENT else null
+            !attributes.isDepthTest -> QuadBatch.MODE_NO_DEPTH_TEST
+            isOitText(attributes, rc.currentLayer.opacity) -> QuadBatch.MODE_TRANSLUCENT
             else -> QuadBatch.MODE_OPAQUE
         }
 
@@ -193,13 +192,12 @@ open class Label @JvmOverloads constructor(
 
     /**
      * Shows this frame's text in [batch]: false when the batch cannot draw it, and the label must be drawn
-     * individually: translucent or without the depth test on a frame without an order-independent transparency pass
-     * ([batchMode]), or its text image finds no room in the window's label atlas. A text not rendered yet, which
+     * individually: its text image finds no room in the window's label atlas. A text not rendered yet, which
      * happens once its point is in the frustum, is hidden meanwhile.
      */
     private fun drawBatched(rc: RenderContext, batch: QuadBatch): Boolean {
         val attributes = activeAttributes
-        val mode = batchMode(rc, attributes) ?: return false
+        val mode = batchMode(rc, attributes)
         val text = text ?: return false
         val image = rc.labelAtlas.image(rc, text, attributes, rc.frustum.containsPoint(renderData.placePoint))
             ?: return false

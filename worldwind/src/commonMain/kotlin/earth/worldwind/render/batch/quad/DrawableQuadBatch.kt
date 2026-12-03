@@ -62,11 +62,12 @@ internal class DrawableQuadBatch private constructor() : Drawable {
     var depthOffset = 0f
     var opacity = 1f
     /**
-     * Which fragments this drawable draws: [ALPHA_PASS_ALL], or [ALPHA_PASS_OPAQUE] (with depth writes) and
-     * [ALPHA_PASS_SOFT] (icon edges, without depth writes) as two drawables. Icons are drawn in run order, not far to
+     * Which fragments this drawable draws: [ALPHA_PASS_ALL], or [ALPHA_PASS_OPAQUE] and [ALPHA_PASS_SOFT] (icon edges)
+     * as two drawables. Only [ALPHA_PASS_OPAQUE] writes depth. Icons are drawn in run order, not far to
      * near as individual placemarks are: if a near icon's soft edge wrote depth before a far icon was drawn, the far
-     * icon would be cut along that edge. The opaque pass of every batch is ordered before the soft pass of any batch,
-     * so soft fragments blend over everything behind them and depth alone decides between opaque ones.
+     * icon would be cut along that edge. Soft passes and [ALPHA_PASS_ALL] draw in the order-independent transparency
+     * pass, after every batch's opaque pass, so soft fragments blend over everything behind them and depth alone
+     * decides between opaque ones.
      */
     var alphaPass = ALPHA_PASS_ALL
     var segmentCount = 0
@@ -201,8 +202,10 @@ internal class DrawableQuadBatch private constructor() : Drawable {
         dc.activeTextureUnit(GL_TEXTURE0)
 
         val gl = dc.gl
-        val isSoftPass = alphaPass == ALPHA_PASS_SOFT
-        if (isSoftPass) gl.depthMask(false)
+        // Only opaque texels write depth: soft and translucent ones blend over what is behind them, also when the OIT
+        // pass draws its drawables directly because its targets failed.
+        val writesDepth = alphaPass == ALPHA_PASS_OPAQUE
+        if (!writesDepth) gl.depthMask(false)
         for (i in 1..ATTRIBUTES) gl.enableVertexAttribArray(i) // only vertexPoint is enabled by default
         var boundChunk = -1
         var chunkReady = false
@@ -236,7 +239,7 @@ internal class DrawableQuadBatch private constructor() : Drawable {
 
         // Restore the default WorldWind OpenGL state.
         for (i in 1..ATTRIBUTES) gl.disableVertexAttribArray(i)
-        if (isSoftPass) gl.depthMask(true)
+        if (!writesDepth) gl.depthMask(true)
     }
 
     /** Points the vertex attributes at the bound chunk buffer, in the [STRIDE] format. */

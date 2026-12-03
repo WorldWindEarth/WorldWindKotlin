@@ -529,18 +529,12 @@ abstract class AbstractShape(
     /**
      * The 3D part of [prepareBatched]: a batch draws a 3D shape only when its drawables would need nothing of their
      * own. Depth-test-off shapes draw in camera-distance order, occluder-only shapes and shapes seen by shadows or
-     * sightlines feed those passes per shape, and translucent parts are batched only on frames with an
-     * order-independent transparency pass, where they draw in any order.
+     * sightlines feed those passes per shape. Translucent parts blend in the order-independent transparency pass,
+     * which batching frames always have (see [earth.worldwind.layer.RenderableLayer.isShapeBatching]).
      */
     private fun prepareBatched3D(rc: RenderContext, active: ShapeAttributes): BatchMode {
         if (!active.isDepthTest || isOccluderOnly || rc.hasShadowLayer || rc.sightlineBounds.isNotEmpty()) {
             return BatchMode.INDIVIDUAL
-        }
-        if (!rc.isOitActive) {
-            val opacity = rc.currentLayer.opacity
-            val outline = active.isDrawOutline && active.outlineColor.alpha * opacity < 1f
-            val interior = active.isDrawInterior && active.interiorColor.alpha * opacity < 1f
-            if (outline || interior) return BatchMode.INDIVIDUAL
         }
         batchDepthOffset = clampToGroundDepthOffset(rc)
         return BatchMode.BATCHED_3D

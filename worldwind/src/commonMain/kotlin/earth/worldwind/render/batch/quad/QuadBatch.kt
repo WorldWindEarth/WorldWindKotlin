@@ -53,12 +53,12 @@ import kotlin.math.roundToLong
  * Icons are quads of 4 vertices in a compact 48-byte vertex format ([DrawableQuadBatch.STRIDE]), indexed by a
  * 16-bit index buffer shared by every cell, in [BatchChunks] of up to [CHUNK_QUADS] quads; a label is one quad of its
  * text image from the window's [LabelAtlas], drawn after every icon as an icon is; a leader is one quad of a
- * screen-space width from its ground point to its place point, drawn before every icon. Opaque icons and labels draw in
- * two passes: opaque texels with depth writes, soft texels (edges) without, after every batch's opaque texels or
- * through the order-independent transparency pass when the frame has one. Translucent icons and labels, and those
- * drawn without the depth test, are batched only on frames with that pass, where they draw in any order; otherwise
- * they are drawn individually (see [Placemark.renderBatched] and [Label.renderBatched]), and so is what this batch
- * cannot draw. Picking frames bypass the batch.
+ * screen-space width from its ground point to its place point, drawn before every icon. A batch draws only on frames
+ * with an order-independent transparency pass (see [earth.worldwind.layer.RenderableLayer.isPlacemarkBatching]).
+ * Opaque icons and labels draw in two passes: opaque texels with depth writes, soft texels (edges) in that pass, after
+ * every batch's opaque texels. Translucent icons and labels, and those drawn without the depth test, draw wholly in
+ * it, in any order. What this batch cannot draw is drawn individually (see [Placemark.renderBatched] and
+ * [Label.renderBatched]). Picking frames bypass the batch.
  */
 internal class QuadBatch(
     /** The index this cell belongs to. */
@@ -178,7 +178,7 @@ internal class QuadBatch(
     /** Runs of leaders by mode. */
     private val leaderRuns = arrayOfNulls<Run>(MODE_COUNT)
     /** Runs of labels by atlas page and mode ([labelRunKey]). */
-    private val labelRuns = HashMap<Int, Run>()
+    private var labelRuns = arrayOfNulls<Run>(LabelAtlas.MAX_PAGES * MODE_COUNT)
     private val chunks = BatchChunks(QUAD_INTS, CHUNK_QUADS, CHUNK_GROWTH_QUADS, cells.uploadBudget)
     private var globeState: Globe.State? = null
     private var globe: Globe? = null
@@ -574,8 +574,7 @@ internal class QuadBatch(
      */
     private fun contentStamp(rc: RenderContext, placemark: Placemark): Long {
         var h = placemark.imageRotation.inDegrees.toRawBits()
-        // Whether the frame has an OIT pass and the layer's opacity decide between batched and individual drawing.
-        h = h * 31 + (if (rc.isOitActive) 1 else 0)
+        // The layer's opacity decides between opaque and translucent runs.
         h = h * 31 + rc.currentLayer.opacity.toRawBits()
         h = h * 31 + placemark.imageTilt.inDegrees.toRawBits()
         h = h * 31 + placemark.imageRotationReference.ordinal
@@ -715,19 +714,17 @@ internal class QuadBatch(
                 if (run.imageSource != null || run.isLabel) {
                     addRunSegments(soft ?: pass(pool, frameState, DrawableQuadBatch.ALPHA_PASS_SOFT).also { soft = it }, run)
                 }
-            } else if (rc.isOitActive) {
-                // Batched only on frames with an OIT pass, where they blend in any order.
+            } else {
+                // Translucent runs and runs without the depth test blend in the OIT pass, in any order.
                 addRunSegments(translucent ?: pass(pool, frameState, DrawableQuadBatch.ALPHA_PASS_ALL).also { translucent = it }, run)
             }
         }
         frameState.recycle()
-        // Opaque texels first, with depth writes; soft texels (edges) after every batch's opaque ones, without depth
-        // writes (see DrawableQuadBatch.alphaPass), or in the OIT pass.
+        // Opaque texels with depth writes; soft texels (edges) and translucent runs in the OIT pass, which batching
+        // frames always have (see RenderableLayer).
         opaque?.let { rc.offerShapeDrawable(it, BATCH_ORDER_DISTANCE_SQ) }
-        soft?.let {
-            if (!rc.offerTranslucentDrawable(it, BATCH_SOFT_ORDER_DISTANCE_SQ)) rc.offerShapeDrawable(it, BATCH_SOFT_ORDER_DISTANCE_SQ)
-        }
-        translucent?.let { if (!rc.offerTranslucentDrawable(it, BATCH_SOFT_ORDER_DISTANCE_SQ)) it.recycle() }
+        soft?.let { rc.offerTranslucentDrawable(it, BATCH_ORDER_DISTANCE_SQ) }
+        translucent?.let { rc.offerTranslucentDrawable(it, BATCH_ORDER_DISTANCE_SQ) }
     }
 
     /** A drawable of this cell's frame state drawing [alphaPass]. */
@@ -810,7 +807,7 @@ internal class QuadBatch(
         runs.clear()
         for (map in runsByMode) map.clear()
         leaderRuns.fill(null)
-        labelRuns.clear()
+        labelRuns.fill(null)
         chunks.clear()
         invalidateBounds()
     }
@@ -818,12 +815,15 @@ internal class QuadBatch(
     private fun slotFor(member: AbstractRenderable) =
         touch(member) { Slot(this, member, slotCounter++ % LOD_REFRESH_PERIOD) }
 
-    private fun labelRunFor(rc: RenderContext, page: Int, mode: Int) = labelRuns[labelRunKey(page, mode)]
-        ?: Run(null, mode, cells.labelRunOrder(page, mode), page).also {
+    private fun labelRunFor(rc: RenderContext, page: Int, mode: Int): Run {
+        val key = labelRunKey(page, mode)
+        if (key >= labelRuns.size) labelRuns = labelRuns.copyOf(key + MODE_COUNT)
+        return labelRuns[key] ?: Run(null, mode, cells.labelRunOrder(page, mode), page).also {
             it.texture = rc.labelAtlas.pageTexture(rc, page)
-            labelRuns[labelRunKey(page, mode)] = it
+            labelRuns[key] = it
             runs.add(it)
         }
+    }
 
     private fun leaderRunFor(mode: Int) = leaderRuns[mode]
         ?: Run(null, mode, cells.leaderRunOrder(mode)).also {
@@ -856,7 +856,7 @@ internal class QuadBatch(
                         runsByMode[run.mode].remove(image)
                         cells.releaseRunOrder(image)
                     }
-                    else if (run.isLabel) labelRuns.remove(labelRunKey(run.page, run.mode)) else leaderRuns[run.mode] = null
+                    else if (run.isLabel) labelRuns[labelRunKey(run.page, run.mode)] = null else leaderRuns[run.mode] = null
                 }
             }
         }
@@ -1180,15 +1180,10 @@ internal class QuadBatch(
         /**
          * Squared camera distance batches are ordered by among shape drawables (see endFrame): 1 m, nearer than any
          * shape. Not a denormal such as Double.MIN_VALUE: DrawableQueue keeps only the top 30 bits of the order, which
-         * would tie it with the distance 0 of placemarks drawn on top of everything.
+         * would tie it with the distance 0 of placemarks drawn on top of everything. The batches' passes in the OIT
+         * pass take it too, which sorts by it only when its targets fail and it draws its drawables directly.
          */
         internal const val BATCH_ORDER_DISTANCE_SQ = 1.0
-        /**
-         * Squared camera distance of the batches' soft pass: after every batch's opaque pass, still before placemarks
-         * drawn on top of everything. A power of two apart from [BATCH_ORDER_DISTANCE_SQ], so the 30-bit sort key
-         * tells them apart.
-         */
-        internal const val BATCH_SOFT_ORDER_DISTANCE_SQ = 0.25
         /** Run modes: opaque icons with the depth test, translucent icons with it, icons without it. */
         const val MODE_OPAQUE = 0
         const val MODE_TRANSLUCENT = 1
@@ -1271,7 +1266,7 @@ internal class QuadBatch(
         private const val WHITE_BYTES = -1
 
         /** The key of the run of labels from atlas [page] in [mode]. */
-        private fun labelRunKey(page: Int, mode: Int) = page * MODE_COUNT + mode
+        internal fun labelRunKey(page: Int, mode: Int) = page * MODE_COUNT + mode
 
         /** The position of a [Placemark] or [Label]. */
         internal fun positionOf(member: AbstractRenderable) = (member as Movable).referencePosition

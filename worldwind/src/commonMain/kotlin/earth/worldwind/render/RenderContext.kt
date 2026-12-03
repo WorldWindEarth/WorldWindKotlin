@@ -174,11 +174,14 @@ open class RenderContext {
      */
     var isTerrainReliefEnabled: Boolean = false
     /**
-     * `true` when translucent drawables go to this frame's order-independent transparency pass
-     * ([earth.worldwind.WorldWind.isOitEnabled], [GlCapabilities.isOitSupported], not a pick frame). Snapshotted alongside
-     * [hasShadowLayer].
+     * `true` when the window can draw an order-independent transparency pass ([earth.worldwind.WorldWind.isOitEnabled],
+     * [GlCapabilities.isOitSupported]), pick frames included. Snapshotted alongside [hasShadowLayer]. Batching
+     * ([earth.worldwind.layer.RenderableLayer]) runs only then: batches blend whatever is translucent in that pass, so
+     * they never need a sorted fallback.
      */
-    var isOitActive: Boolean = false
+    var isOitAvailable: Boolean = false
+    /** `true` when translucent drawables go to this frame's order-independent transparency pass: not a pick frame. */
+    val isOitActive get() = isOitAvailable && !isPickMode
     /** The frame's OIT pass, created by the first [offerTranslucentDrawable]. */
     internal var oitPass: DrawableOitPass? = null
     /**
@@ -316,7 +319,7 @@ open class RenderContext {
         shadowSceneBoundsCurrent.clear()
         hasShadowLayer = false
         isTerrainReliefEnabled = false
-        isOitActive = false
+        isOitAvailable = false
         oitPass = null
         hasActiveSightline = false
         hasGroundCoverageMask = false

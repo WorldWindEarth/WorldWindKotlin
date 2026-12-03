@@ -59,6 +59,8 @@ class ShapeBatch3DTest {
         RenderContext.maxAssemblyTimeMillis = 1_000_000L
         val globe = Globe()
         rc = RenderContext()
+        // Batching frames always have an OIT pass (see RenderableLayer).
+        rc.isOitAvailable = true
         rc.globe = globe
         rc.globeState = globe.state
         rc.camera = Camera()
@@ -144,19 +146,7 @@ class ShapeBatch3DTest {
     }
 
     @Test
-    fun translucentShapeRendersAloneWithoutOit() {
-        val cells = ShapeCells()
-        val polygon = polygon().apply { attributes.interiorColor = Color(1f, 1f, 1f, 0.5f) }
-        settle(cells, listOf(polygon))
-        val renders = polygon.renders
-
-        frame(cells, listOf(polygon))
-        assertEquals(renders + 1, polygon.renders, "rendered on its own, sorted by distance")
-    }
-
-    @Test
     fun translucentPartGoesToTheOitPass() {
-        rc.isOitActive = true
         val cells = ShapeCells()
         val polygon = polygon().apply { attributes.interiorColor = Color(1f, 1f, 1f, 0.5f) }
         settle(cells, listOf(polygon))
