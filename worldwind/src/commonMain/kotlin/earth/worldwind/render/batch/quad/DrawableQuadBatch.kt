@@ -94,6 +94,11 @@ internal class DrawableQuadBatch private constructor() : Drawable {
         const val ALPHA_PASS_ALL = 0
         const val ALPHA_PASS_OPAQUE = 1
         const val ALPHA_PASS_SOFT = 2
+        /**
+         * One step of a 24-bit depth buffer, the unit of each quad's depth bias. Batches draw into 24-bit buffers: the
+         * OIT scene framebuffer and the pick framebuffer (`GL_DEPTH24_STENCIL8`, as batching needs sized formats).
+         */
+        private const val DEPTH_STEP = 1f / (1 shl 24)
 
         @JvmStatic
         fun obtain(pool: Pool<DrawableQuadBatch>): DrawableQuadBatch {
@@ -198,7 +203,7 @@ internal class DrawableQuadBatch private constructor() : Drawable {
         if (!program.useProgram(dc)) return
         if (!indexBuffer.bindBuffer(dc)) return // the first upload has not happened yet
 
-        program.loadFrame(this, 1f / (1 shl dc.depthBits))
+        program.loadFrame(this, DEPTH_STEP)
         dc.activeTextureUnit(GL_TEXTURE0)
 
         val gl = dc.gl

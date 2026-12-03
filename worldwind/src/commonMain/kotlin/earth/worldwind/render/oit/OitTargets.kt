@@ -21,8 +21,6 @@ import earth.worldwind.util.kgl.*
  */
 internal class OitTargets {
     companion object {
-        /** Depth bits of the scene framebuffer's `GL_DEPTH24_STENCIL8` texture, which OIT frames draw into whole. */
-        const val DEPTH_BITS = 24
         /** Drawn frames without an OIT pass after which the targets are released. */
         const val IDLE_FRAMES = 300
     }

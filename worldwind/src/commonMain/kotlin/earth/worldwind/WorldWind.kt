@@ -86,9 +86,12 @@ open class WorldWind @JvmOverloads constructor(
      * without a per-drawable distance sort. Colours where translucent surfaces overlap are a depth-weighted average
      * rather than an exact back-to-front blend. Used only where the GL context supports it
      * ([GlCapabilities.isOitSupported]: GLES 3 / WebGL 2 / GL 3.3 with a renderable half-float colour target); elsewhere,
-     * and on pick frames, translucent drawables keep the sorted path. On by default; set false to always sort.
+     * and on pick frames, translucent drawables keep the sorted path. Batching
+     * ([earth.worldwind.layer.RenderableLayer.isPlacemarkBatching],
+     * [earth.worldwind.layer.RenderableLayer.isShapeBatching]) runs only in windows that draw this pass, so it needs
+     * this on as well. Off by default.
      */
-    var isOitEnabled = true
+    var isOitEnabled = false
     /**
      * Receives, on the GL thread, each new [GlCapabilities] of the context: when [setupDrawContext] reads them, and
      * when a feature then fails on the context. The window delivers each value to [applyCapabilities] on its render
@@ -201,7 +204,6 @@ open class WorldWind @JvmOverloads constructor(
 
         // Set the WorldWindow's depth bits.
         depthBits = dc.gl.getParameteri(GL_DEPTH_BITS)
-        dc.depthBits = depthBits
 
         // Read what the context can do, once per context, and hand it to the render thread.
         dc.capabilities = GlCapabilities(

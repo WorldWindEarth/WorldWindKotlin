@@ -12,7 +12,6 @@ import earth.worldwind.globe.terrain.Terrain
 import earth.worldwind.render.Color
 import earth.worldwind.render.RenderContext
 import earth.worldwind.render.program.BasicShaderProgram
-import earth.worldwind.render.oit.OitTargets
 import earth.worldwind.render.program.OitCompositeProgram
 import earth.worldwind.util.Logger.ERROR
 import earth.worldwind.util.Logger.logMessage
@@ -150,16 +149,8 @@ open class BasicFrameController: FrameController {
             dc.defaultTexture.bindTexture(dc)
         }
         dc.activeTextureUnit(GL_TEXTURE0)
-        // An OIT frame draws into the scene framebuffer's depth texture, not the window's depth buffer: drawables that
-        // bias depth in steps of the buffer (DrawableQuadBatch) take its precision for this frame only.
-        val windowDepthBits = dc.depthBits
-        if (isOitScene) dc.depthBits = OitTargets.DEPTH_BITS
-        try {
-            drawDrawables(dc)
-            if (isOitScene) endOitScene(dc)
-        } finally {
-            dc.depthBits = windowDepthBits
-        }
+        drawDrawables(dc)
+        if (isOitScene) endOitScene(dc)
         if (dc.isPickMode) {
             // Skip the depth-to-color blit when no shapes were drawn (most clicks on empty space).
             if (dc.pickedObjects?.count != 0) copyDepthToReadbackFramebuffer(dc)

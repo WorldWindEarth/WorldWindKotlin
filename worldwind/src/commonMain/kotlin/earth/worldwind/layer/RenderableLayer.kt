@@ -23,8 +23,8 @@ open class RenderableLayer @JvmOverloads constructor(displayName: String? = null
      * per-placemark work is cached across frames and done on the GPU, quads sharing a texture are drawn with one draw call per cell, and
      * cells out of view are skipped without touching their placemarks, nor running their level-of-detail selectors.
      * Labels are drawn as icons, from their text images packed in an atlas shared by the window's layers. Batching
-     * runs only in windows that draw the order-independent transparency pass ([earth.worldwind.WorldWind.isOitEnabled]
-     * and [earth.worldwind.draw.GlCapabilities.isOitSupported]), which blends translucent icons, labels and leaders and
+     * runs only in windows that draw the order-independent transparency pass ([earth.worldwind.WorldWind.isOitEnabled],
+     * off by default, and [earth.worldwind.draw.GlCapabilities.isOitSupported]), which blends translucent icons, labels and leaders and
      * ones without the depth test; elsewhere every placemark and label is drawn individually. Placemarks drawn on top
      * of everything or without an image are always drawn individually, as are labels whose text image finds no room in
      * the atlas. A label is batched as a placemark's label is, and drawn individually in the same cases, or when drawn

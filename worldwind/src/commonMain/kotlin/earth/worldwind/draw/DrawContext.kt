@@ -206,11 +206,6 @@ open class DrawContext(val gl: Kgl) {
      */
     var capabilities = GlCapabilities.NONE
         internal set
-    /**
-     * Bits of the depth buffer the frame draws into: drawables bias depth in its steps. The window's, set when the GL
-     * context is created, except while an OIT frame draws into the scene framebuffer ([OitTargets.DEPTH_BITS]).
-     */
-    internal var depthBits = 24
     private var framebuffer = KglFramebuffer.NONE
     private var program = KglProgram.NONE
     private var textureUnit = GL_TEXTURE0
