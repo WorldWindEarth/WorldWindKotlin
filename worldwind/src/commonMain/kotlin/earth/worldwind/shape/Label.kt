@@ -7,9 +7,8 @@ import earth.worldwind.geom.Angle.Companion.ZERO
 import earth.worldwind.globe.Globe
 import earth.worldwind.render.AbstractRenderable
 import earth.worldwind.render.Color
-import earth.worldwind.render.GlyphAtlas
+import earth.worldwind.render.LabelAtlas
 import earth.worldwind.render.RenderContext
-import earth.worldwind.render.TextLayout
 import earth.worldwind.render.batch.quad.QuadBatch
 import earth.worldwind.render.program.BasicShaderProgram
 import kotlin.jvm.JvmOverloads
@@ -103,8 +102,8 @@ open class Label @JvmOverloads constructor(
      * Reuses window-independent conversion terms of [position] across frames.
      */
     protected val pointMemo = PointMemo()
-    /** The layout of the text as a [QuadBatch] last drew it, which sizes it for picking; null if never batched. */
-    internal var batchedLayout: TextLayout? = null
+    /** The text image a [QuadBatch] last drew, which sizes the label for picking; null if never batched. */
+    internal var batchedImage: LabelAtlas.Entry? = null
     /**
      * This label's place in the draw order of the [QuadBatch] quads, fixed the first time it is batched, so that
      * overlapping quads keep their stacking from frame to frame, in every cell and in every window. -1 until then.
@@ -120,6 +119,26 @@ open class Label @JvmOverloads constructor(
 
         /** Default [offScreenCullMargin], in dp. */
         const val DEFAULT_OFF_SCREEN_CULL_MARGIN = 512.0
+
+        /**
+         * Whether text drawn individually with [attributes] in a layer of [opacity] goes to the order-independent
+         * transparency pass: only when the text itself is translucent. Opaque text with a translucent outline stays in
+         * the sorted queue, where its core writes depth and hides what is behind it; in the pass, the core would be
+         * averaged with the translucent shapes behind it. Its soft outline then shows no tint of those shapes.
+         */
+        internal fun isOitText(attributes: TextAttributes, opacity: Float) = attributes.textColor.alpha * opacity < 1f
+
+        /**
+         * The [QuadBatch] run mode a label drawn with [attributes] takes this frame, by the rule of icons: opaque text
+         * drawn with the depth test always ([QuadBatch.MODE_OPAQUE]); translucent text ([isOitText]) or text drawn
+         * without the depth test only on frames with an order-independent transparency pass, where it blends in any
+         * order. Null when the label must be drawn individually, sorted.
+         */
+        internal fun batchMode(rc: RenderContext, attributes: TextAttributes) = when {
+            !attributes.isDepthTest -> if (rc.isOitActive) QuadBatch.MODE_NO_DEPTH_TEST else null
+            isOitText(attributes, rc.currentLayer.opacity) -> if (rc.isOitActive) QuadBatch.MODE_TRANSLUCENT else null
+            else -> QuadBatch.MODE_OPAQUE
+        }
 
         /**
          * The label's properties associated with the current render pass.
@@ -149,7 +168,7 @@ open class Label @JvmOverloads constructor(
     /**
      * Renders this label through [batch] when it can be drawn batched this frame (see [canDrawBatched]), or
      * individually otherwise. Shares the point and visibility steps with [doRender]; the batch keeps the point and the
-     * glyph quads across frames.
+     * label's quad across frames.
      */
     internal fun renderBatched(rc: RenderContext, batch: QuadBatch) {
         if (text?.isEmpty() != false || rc.globe.projectionLimits?.contains(position) == false) return batch.hide(this)
@@ -166,7 +185,7 @@ open class Label @JvmOverloads constructor(
     }
 
     /**
-     * Whether this label can be drawn by a [QuadBatch], from the window's glyph atlas: one not drawn on top of
+     * Whether this label can be drawn by a [QuadBatch], from the window's label atlas: one not drawn on top of
      * everything and with the default [depthOffset]. Anything else takes the individual path. Subclasses that change
      * how the label is drawn should return false.
      */
@@ -174,23 +193,22 @@ open class Label @JvmOverloads constructor(
 
     /**
      * Shows this frame's text in [batch]: false when the batch cannot draw it, and the label must be drawn
-     * individually: without the depth test, or in a translucent color, it would need sorting; or its text needs
-     * shaping, or its glyphs find no room in the window's glyph atlas (see also [QuadBatch.updateLabel]). A text
-     * not laid out yet, which happens once its point is in the frustum, is hidden meanwhile.
+     * individually: translucent or without the depth test on a frame without an order-independent transparency pass
+     * ([batchMode]), or its text image finds no room in the window's label atlas. A text not rendered yet, which
+     * happens once its point is in the frustum, is hidden meanwhile.
      */
     private fun drawBatched(rc: RenderContext, batch: QuadBatch): Boolean {
         val attributes = activeAttributes
-        val opacity = rc.currentLayer.opacity
-        if (!attributes.isDepthTest || attributes.textColor.alpha * opacity < 1f ||
-            attributes.isOutlineEnabled && attributes.outlineColor.alpha * opacity < 1f) return false
+        val mode = batchMode(rc, attributes) ?: return false
         val text = text ?: return false
-        val textLayout = rc.glyphAtlas.layout(rc, text, attributes, rc.frustum.containsPoint(renderData.placePoint))
+        val image = rc.labelAtlas.image(rc, text, attributes, rc.frustum.containsPoint(renderData.placePoint))
             ?: return false
-        if (textLayout === GlyphAtlas.PENDING) {
+        if (image === LabelAtlas.PENDING) {
             batch.hide(this)
             return true
         }
-        return batch.updateLabel(rc, this, attributes, textLayout)
+        batch.updateLabel(rc, this, attributes, image, mode)
+        return true
     }
 
     /**
@@ -275,7 +293,7 @@ open class Label @JvmOverloads constructor(
         // the frustum we don't do anything. This ensures that label textures are rendered only as necessary. A label
         // drawn batched has no texture until picked: render it when its layout reaches into the pick frustum.
         val render = rc.frustum.containsPoint(renderData.placePoint) || rc.isPickMode &&
-                batchedLayout?.let { isTextInView(rc, it.width.toDouble(), it.height.toDouble()) } == true
+                batchedImage?.let { isTextInView(rc, it.width.toDouble(), it.height.toDouble()) } == true
         val texture = rc.getText(text, activeAttributes, render) ?: return
         if (!isTextInView(rc, texture.width.toDouble(), texture.height.toDouble())) return  // outside the viewport
 
@@ -301,8 +319,16 @@ open class Label @JvmOverloads constructor(
         drawable.enableDepthTest = activeAttributes.isDepthTest
         drawable.enableDepthWrite = true
 
-        // Enqueue a drawable for processing on the OpenGL thread.
-        rc.offerShapeDrawable(drawable, renderData.cameraDistanceSq)
+        // Enqueue a drawable for processing on the OpenGL thread. Opaque text writes depth in the sorted queue, so
+        // translucent shapes behind it are hidden and ones in front tint it. Translucent text goes to the
+        // order-independent transparency pass when it is active: drawn in the queue, it would be blended before the
+        // pass and its depth would cut the translucent shapes behind it out of its glyphs. The texture holds the fill
+        // and outline already blended, so the pass sees one fragment per pixel. Opaque text with a translucent outline
+        // stays in the queue (see isOitText). Text drawn on top of everything keeps its place after the pass.
+        if (isAlwaysOnTop || !isOitText(activeAttributes, rc.currentLayer.opacity) ||
+            !rc.offerTranslucentDrawable(drawable, renderData.cameraDistanceSq)) {
+            rc.offerShapeDrawable(drawable, renderData.cameraDistanceSq)
+        }
     }
 
     /**

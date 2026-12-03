@@ -252,11 +252,11 @@ open class RenderContext {
     var capabilities = GlCapabilities.NONE
         internal set
     /**
-     * The glyphs this window draws labels from, shared by every layer: see [GlyphAtlas]. One per window, as a render
-     * context is, so the render threads of two windows never share it.
+     * The text images this window draws batched labels from, shared by every layer: see [LabelAtlas]. One per window,
+     * as a render context is, so the render threads of two windows never share it.
      */
-    internal val glyphAtlas by lazy {
-        GlyphAtlas(GlyphRasterizer(this), capabilities.maxTextureSize.coerceIn(GlyphAtlas.PAGE_SIZE, GlyphAtlas.MAX_PAGE_SIZE))
+    internal val labelAtlas by lazy {
+        LabelAtlas(capabilities.maxTextureSize.coerceIn(LabelAtlas.PAGE_SIZE, LabelAtlas.MAX_PAGE_SIZE))
     }
     private val scratchTextCacheKey = TextCacheKey()
     private val scratchVector = Vec3()

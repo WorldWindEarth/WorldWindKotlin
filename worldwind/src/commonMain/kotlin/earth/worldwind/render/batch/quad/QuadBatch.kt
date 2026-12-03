@@ -6,9 +6,8 @@ import earth.worldwind.geom.Vec3
 import earth.worldwind.globe.Globe
 import earth.worldwind.render.AbstractRenderable
 import earth.worldwind.render.Color
-import earth.worldwind.render.GlyphAtlas
+import earth.worldwind.render.LabelAtlas
 import earth.worldwind.render.RenderContext
-import earth.worldwind.render.TextLayout
 import earth.worldwind.render.Texture
 import earth.worldwind.render.batch.BatchCells
 import earth.worldwind.render.batch.BatchChunks
@@ -30,6 +29,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 /**
  * Draws the icons, labels and leaders of the [Placemark]s, and the standalone [Label]s, in one spatial cell of a
@@ -51,13 +51,14 @@ import kotlin.math.roundToInt
  * which keeps float precision.
  *
  * Icons are quads of 4 vertices in a compact 48-byte vertex format ([DrawableQuadBatch.STRIDE]), indexed by a
- * 16-bit index buffer shared by every cell, in [BatchChunks] of up to [CHUNK_QUADS] quads; a label is one quad per
- * glyph from the window's [GlyphAtlas], drawn after every icon; a leader is one quad of a screen-space width from its
- * ground point to its place point, drawn before every icon. Opaque icons and labels draw in two passes: opaque texels
- * with depth writes, soft texels (edges) without, after every batch's opaque texels or through the order-independent
- * transparency pass when the frame has one. Translucent icons and icons drawn without the depth test are batched only
- * on frames with that pass, where they draw in any order; otherwise their placemarks are drawn individually (see
- * [Placemark.renderBatched]), and so are placemarks this batch cannot draw. Picking frames bypass the batch.
+ * 16-bit index buffer shared by every cell, in [BatchChunks] of up to [CHUNK_QUADS] quads; a label is one quad of its
+ * text image from the window's [LabelAtlas], drawn after every icon as an icon is; a leader is one quad of a
+ * screen-space width from its ground point to its place point, drawn before every icon. Opaque icons and labels draw in
+ * two passes: opaque texels with depth writes, soft texels (edges) without, after every batch's opaque texels or
+ * through the order-independent transparency pass when the frame has one. Translucent icons and labels, and those
+ * drawn without the depth test, are batched only on frames with that pass, where they draw in any order; otherwise
+ * they are drawn individually (see [Placemark.renderBatched] and [Label.renderBatched]), and so is what this batch
+ * cannot draw. Picking frames bypass the batch.
  */
 internal class QuadBatch(
     /** The index this cell belongs to. */
@@ -67,7 +68,7 @@ internal class QuadBatch(
     /**
      * A member's state in the batch: its cached place point and the packed record last written to its chunk. A
      * placemark's label and leader have slots of their own, hanging off its icon's slot; a standalone label's own slot
-     * holds its glyphs.
+     * holds its text image.
      */
     internal class Slot(
         val batch: QuadBatch,
@@ -86,8 +87,6 @@ internal class QuadBatch(
         var stackRank = 0
         /** This slot's first quad in the batch (chunk [quad] / [CHUNK_QUADS]), or -1 when not placed. */
         var quad = -1
-        /** The quads this slot takes: 1 for an icon or a leader, one per glyph for a label. */
-        var quadCount = 1
         var run: Run? = null
         /** The image source and run mode this slot's run was chosen for: identity checks skip the run lookup. */
         var imageSource: ImageSource? = null
@@ -122,17 +121,13 @@ internal class QuadBatch(
         var label: Slot? = null
         /** For a placemark's label slot: the icon slot it belongs to, whose point it is drawn at. */
         var labelOf: Slot? = null
-        /** For a label slot (a placemark's or a standalone label's own): the layout of its text, whose glyphs it draws. */
-        var textLayout: TextLayout? = null
-        /** For a label slot: its scale and its anchor's offset in its text image, in pixels before scaling. */
-        var labelScale = 1.0
-        var labelOffsetX = 0.0
-        var labelOffsetY = 0.0
-        /** [GlyphAtlas.layout] the label quads were written for: a repack moves glyphs, so they must be written again. */
+        /** For a label slot (a placemark's or a standalone label's own): its text image in the window's atlas. */
+        var labelImage: LabelAtlas.Entry? = null
+        /** [LabelAtlas.layout] the label quad was written for: a repack moves images, so it must be written again. */
         var labelLayout = -1
-        /** For an icon slot: its label should show but its text is not laid out yet, so the state cannot be reused. */
+        /** For an icon slot: its label should show but its text is not rendered yet, so the state cannot be reused. */
         var isLabelPending = false
-        /** Batch frame in which the slot was last hidden after being visible: hidden glyphs are let go after a while. */
+        /** Batch frame in which the slot was last hidden after being visible: hidden labels are let go after a while. */
         var hiddenFrame = -1L
         /** For a member's own slot: the batch frame in which the member was last rendered (not skipped as disabled). */
         var renderedFrame = -1L
@@ -146,7 +141,7 @@ internal class QuadBatch(
         /** Whether this is the member's own slot, not one of a placemark's label or leader. */
         val isOwn get() = labelOf == null && leaderOf == null
         /** Whether this is a placemark's icon slot. */
-        val isIcon get() = isOwn && textLayout == null
+        val isIcon get() = isOwn && labelImage == null
 
         /** Whether [member] is still at the geographic location this slot was placed for. */
         fun isAtLocation(): Boolean {
@@ -163,11 +158,11 @@ internal class QuadBatch(
         val mode: Int,
         /** Fixed draw order of this image and mode among the runs of every cell of the index. */
         val order: Long,
-        /** For a run of labels, the [GlyphAtlas] page they are drawn from; -1 otherwise. */
+        /** For a run of labels, the [LabelAtlas] page they are drawn from; -1 otherwise. */
         val page: Int = -1
     ) {
         val isDepthTest get() = mode != MODE_NO_DEPTH_TEST
-        val isGlyphs get() = page >= 0
+        val isLabel get() = page >= 0
         val slots = ArrayList<Slot>()
         var texture: Texture? = null
         var firstQuad = 0
@@ -182,7 +177,7 @@ internal class QuadBatch(
     private val runsByMode = Array(MODE_COUNT) { HashMap<ImageSource, Run>() }
     /** Runs of leaders by mode. */
     private val leaderRuns = arrayOfNulls<Run>(MODE_COUNT)
-    /** Runs of labels by atlas page. */
+    /** Runs of labels by atlas page and mode ([labelRunKey]). */
     private val labelRuns = HashMap<Int, Run>()
     private val chunks = BatchChunks(QUAD_INTS, CHUNK_QUADS, CHUNK_GROWTH_QUADS, cells.uploadBudget)
     private var globeState: Globe.State? = null
@@ -221,7 +216,7 @@ internal class QuadBatch(
         if (slot.isOwn) isStackDirty = true
         slot.labelOf?.let { if (it.label === slot) it.label = null }
         slot.leaderOf?.let { if (it.leader === slot) it.leader = null }
-        slot.textLayout = null
+        slot.labelImage = null
     }
 
     override fun beginFrame(rc: RenderContext) {
@@ -245,7 +240,7 @@ internal class QuadBatch(
             val run = runs[i]
             val imageSource = run.imageSource
             if (imageSource != null) run.texture = rc.getTexture(imageSource, null, false)
-            else if (run.isGlyphs) run.texture = rc.glyphAtlas.pageTexture(rc, run.page)
+            else if (run.isLabel) run.texture = rc.labelAtlas.pageTexture(rc, run.page)
         }
     }
 
@@ -312,8 +307,8 @@ internal class QuadBatch(
     }
 
     /**
-     * Hides [placemark]'s batched label this frame: out of range, not drawn, or ([isPending]) its text is not laid out
-     * yet. The label keeps its slot and layout, so showing it again costs no layout.
+     * Hides [placemark]'s batched label this frame: out of range, not drawn, or ([isPending]) its text is not rendered
+     * yet. The label keeps its slot and image, so showing it again costs no layout.
      */
     fun hideLabel(placemark: Placemark, isPending: Boolean) {
         val slot = slotFor(placemark)
@@ -322,15 +317,14 @@ internal class QuadBatch(
     }
 
     /**
-     * Shows [placemark]'s label, laid out as [textLayout], with this frame's [attributes]: a quad per glyph from the
-     * window's [GlyphAtlas], at the icon's point, offset and scaled as [Placemark] draws the label, never rotated or
-     * tilted, in the label's text and outline colors. False when its glyphs sit on several atlas pages: the placemark
-     * must then be drawn individually.
+     * Shows [placemark]'s label from its text [image] in the window's [LabelAtlas], with this frame's [attributes]: one
+     * quad at the icon's point, offset and scaled as [Placemark] draws the label, never rotated or tilted, drawn in
+     * [mode] ([MODE_OPAQUE] and the others) as an icon is. A billboarded placemark's label is raised with its icon, by
+     * the icon's offset ([iconLiftQuarterPixels]), as [Placemark] raises the point it draws the label at.
      */
     fun updateLabel(
-        rc: RenderContext, placemark: Placemark, attributes: PlacemarkAttributes, textLayout: TextLayout
-    ): Boolean {
-        if (textLayout.page == GlyphAtlas.MIXED_PAGES) return false
+        rc: RenderContext, placemark: Placemark, attributes: PlacemarkAttributes, image: LabelAtlas.Entry, mode: Int
+    ) {
         val icon = slotFor(placemark)
         icon.isLabelPending = false
         var label = icon.label
@@ -342,54 +336,52 @@ internal class QuadBatch(
             slots.add(label)
             isLayoutDirty = true
         }
-        showGlyphs(rc, label, textLayout)
-        placemark.batchedLabelLayout = textLayout
+        showLabel(rc, label, image, mode)
+        placemark.batchedLabelImage = image
         val threshold = if (placemark.isEyeDistanceScaling) placemark.eyeDistanceScalingThreshold else -1.0
         val labelPixels = packLabelRecord(
-            attributes.labelAttributes, textLayout, attributes.minimumImageScale, threshold, icon.stackRank, 0.0, false,
+            attributes.labelAttributes, image, attributes.minimumImageScale, threshold, icon.stackRank, 0.0, false,
             label, scratchRecord
         )
+        if (placemark.isBillboardingEnabled) {
+            // The icon's normal, and the icon's offset in place of the tilt labels never have (see QuadBatchProgram).
+            scratchRecord[0] = scratchRecord[0] or (LIFT_BY_ICON shl 16)
+            scratchRecord[1] = normalBytes(icon.normal)
+            scratchRecord[4] = packShorts(scratchRecord[4] and 0xFFFF, iconLiftQuarterPixels(rc, attributes))
+        }
         if (labelPixels > frameMarginPixels) frameMarginPixels = labelPixels
         label.iconPixels = labelPixels
         showRecord(label)
-        return true
     }
 
     /**
-     * Shows a standalone [label], laid out as [textLayout], with this frame's [attributes]: a quad per glyph from the
-     * window's [GlyphAtlas], at its point, offset, scaled and rotated as [Label] draws it, in its text and outline
-     * colors. False when its glyphs sit on several atlas pages: the label must then be drawn individually.
+     * Shows a standalone [label] from its text [image] in the window's [LabelAtlas], with this frame's [attributes]:
+     * one quad at its point, offset, scaled and rotated as [Label] draws it, drawn in [mode] as an icon is.
      */
-    fun updateLabel(rc: RenderContext, label: Label, attributes: TextAttributes, textLayout: TextLayout): Boolean {
-        if (textLayout.page == GlyphAtlas.MIXED_PAGES) return false
+    fun updateLabel(rc: RenderContext, label: Label, attributes: TextAttributes, image: LabelAtlas.Entry, mode: Int) {
         val slot = slotFor(label)
-        showGlyphs(rc, slot, textLayout)
+        showLabel(rc, slot, image, mode)
         val rotationRelative = label.rotationMode == OrientationMode.RELATIVE_TO_GLOBE
         val labelPixels = packLabelRecord(
-            attributes, textLayout, 1.0, -1.0, 0, label.rotation.inRadians, rotationRelative, slot, scratchRecord
+            attributes, image, 1.0, -1.0, 0, label.rotation.inRadians, rotationRelative, slot, scratchRecord
         )
         if (labelPixels > frameMarginPixels) frameMarginPixels = labelPixels
         showRecord(slot)
-        label.batchedLayout = textLayout
-        return true
+        label.batchedImage = image
     }
 
-    /** Lays [slot] out for [textLayout]'s glyphs from the window's [GlyphAtlas] page, in the page's run. */
-    private fun showGlyphs(rc: RenderContext, slot: Slot, textLayout: TextLayout) {
-        val atlas = rc.glyphAtlas
-        cells.usesGlyphs = true
-        cells.glyphPageSize = atlas.pageSize
+    /** Lays [slot] out for its text [image] on its [LabelAtlas] page, in the page's run for [mode]. */
+    private fun showLabel(rc: RenderContext, slot: Slot, image: LabelAtlas.Entry, mode: Int) {
+        val atlas = rc.labelAtlas
+        cells.usesLabelAtlas = true
+        cells.labelPageSize = atlas.pageSize
         slot.seenFrame = frame
-        val quadCount = textLayout.glyphCount
-        if (slot.quadCount != quadCount) {
-            slot.quadCount = quadCount
-            isLayoutDirty = true
-        }
-        // A new layout, or a repack that moved the glyphs, rewrites the quads whatever the record.
-        if (slot.textLayout !== textLayout || slot.labelLayout != atlas.layout) slot.isVisible = false
-        slot.textLayout = textLayout
+        // A new image, or a repack that moved it, rewrites the quad whatever the record.
+        if (slot.labelImage !== image || slot.labelLayout != atlas.layout) slot.isVisible = false
+        slot.labelImage = image
         slot.labelLayout = atlas.layout
-        val run = labelRunFor(rc, textLayout.page)
+        slot.mode = mode
+        val run = labelRunFor(rc, image.page, mode)
         if (slot.run !== run) {
             slot.run = run
             isLayoutDirty = true
@@ -410,9 +402,9 @@ internal class QuadBatch(
     fun hideLeader(placemark: Placemark) = hideSlot(slotFor(placemark).leader)
 
     /**
-     * Hides [slot]'s quads. A label's glyph quads hidden for [GLYPH_RELEASE_FRAMES] frames leave the cell's data at the
-     * next layout (the slot and its text layout stay): a label shown once, then out of range for good, does not hold
-     * its quads for the life of the cell. Showing it again lays the cell out.
+     * Hides [slot]'s quads. A label's quad hidden for [LABEL_RELEASE_FRAMES] frames leaves the cell's data at the next
+     * layout (the slot and its image stay): a label shown once, then out of range for good, does not hold its quad for
+     * the life of the cell. Showing it again lays the cell out.
      */
     private fun hideSlot(slot: Slot?) {
         slot ?: return
@@ -421,13 +413,13 @@ internal class QuadBatch(
             slot.isVisible = false
             slot.hiddenFrame = frame
             queue(slot)
-        } else if (slot.textLayout != null && slot.run != null && frame - slot.hiddenFrame >= GLYPH_RELEASE_FRAMES) {
-            releaseGlyphs(slot)
+        } else if (slot.labelImage != null && slot.run != null && frame - slot.hiddenFrame >= LABEL_RELEASE_FRAMES) {
+            releaseLabel(slot)
         }
     }
 
-    /** Takes [slot]'s glyph quads out of the cell's data at the next layout. */
-    private fun releaseGlyphs(slot: Slot) {
+    /** Takes [slot]'s label quad out of the cell's data at the next layout. */
+    private fun releaseLabel(slot: Slot) {
         slot.run = null
         slot.isVisible = false
         isLayoutDirty = true
@@ -449,7 +441,7 @@ internal class QuadBatch(
 
     /**
      * Out of view for [CULLED_TRIM_FRAMES] frames, the cell lets go of what it can make again on its return: the
-     * labels' glyph quads (their placemarks are evaluated in full on return, which shows them again), the chunk
+     * labels' quads (their placemarks are evaluated in full on return, which shows them again), the chunk
      * capacity beyond its data and the pooled upload copies. Icons and leaders stay, so the return costs a layout and
      * an upload, but no evaluation of unlabelled placemarks.
      */
@@ -458,8 +450,8 @@ internal class QuadBatch(
         var released = false
         for (i in slots.indices) {
             val slot = slots[i]
-            if (slot.textLayout == null || slot.run == null) continue
-            releaseGlyphs(slot)
+            if (slot.labelImage == null || slot.run == null) continue
+            releaseLabel(slot)
             slot.labelOf?.lodState = LOD_NONE
             released = true
         }
@@ -504,6 +496,7 @@ internal class QuadBatch(
         }
         run.visibleFrame = frame
         packLeaderRecord(icon, length, leaderAttributes.outlineWidth, color, scratchRecord)
+        if (placemark.isBillboardingEnabled) packLeaderLift(rc, placemark, attributes, icon, scratchRecord)
         val leaderPixels = leaderAttributes.outlineWidth * 0.5
         if (leaderPixels > frameMarginPixels) frameMarginPixels = leaderPixels
         leader.iconPixels = leaderPixels
@@ -535,7 +528,7 @@ internal class QuadBatch(
             placemark.highlightAttributes !== slot.lodHighlightAttributes) return false
         if (contentStamp(rc, placemark) != slot.lodContent) return false
         val label = slot.label
-        if (slot.isLabelPending || label != null && label.textLayout?.let { rc.glyphAtlas.isCurrent(it) } == false) {
+        if (slot.isLabelPending || label != null && label.labelImage?.let { rc.labelAtlas.isCurrent(it) } == false) {
             return false
         }
         val run = slot.run
@@ -547,7 +540,7 @@ internal class QuadBatch(
             if (slot.iconPixels > frameMarginPixels) frameMarginPixels = slot.iconPixels
             if (label != null && label.isVisible) {
                 label.run?.visibleFrame = frame
-                label.textLayout?.let { rc.glyphAtlas.touch(it) }
+                label.labelImage?.let { rc.labelAtlas.touch(it) }
                 if (label.iconPixels > frameMarginPixels) frameMarginPixels = label.iconPixels
             }
             val leader = slot.leader
@@ -717,10 +710,9 @@ internal class QuadBatch(
             if (run.visibleFrame != frame) continue
             if (run.mode == MODE_OPAQUE) {
                 addRunSegments(opaque ?: pass(pool, frameState, DrawableQuadBatch.ALPHA_PASS_OPAQUE).also { opaque = it }, run)
-                // Leaders are untextured: no soft texels. Of a label, only the soft edges blend: its fill and outline
-                // cores are opaque and depth tested (fills one step nearer), so in the OIT pass a fill edge lies over
-                // its own opaque outline and no pixel averages a fill with an outline.
-                if (run.imageSource != null || run.isGlyphs) {
+                // Leaders are untextured: no soft texels. Icons and labels blend their soft texels (edges, a
+                // translucent outline) over what is behind them.
+                if (run.imageSource != null || run.isLabel) {
                     addRunSegments(soft ?: pass(pool, frameState, DrawableQuadBatch.ALPHA_PASS_SOFT).also { soft = it }, run)
                 }
             } else if (rc.isOitActive) {
@@ -753,7 +745,7 @@ internal class QuadBatch(
             val chunk = chunks.chunkOf(quad)
             val first = chunks.firstPrimitiveOf(chunk)
             val count = minOf(end, first + CHUNK_QUADS) - quad
-            drawable.addSegment(chunk, quad - first, count, run.texture, run.isDepthTest, run.isGlyphs)
+            drawable.addSegment(chunk, quad - first, count, run.texture, run.isDepthTest, run.isLabel)
             quad += count
         }
     }
@@ -826,10 +818,10 @@ internal class QuadBatch(
     private fun slotFor(member: AbstractRenderable) =
         touch(member) { Slot(this, member, slotCounter++ % LOD_REFRESH_PERIOD) }
 
-    private fun labelRunFor(rc: RenderContext, page: Int) = labelRuns[page]
-        ?: Run(null, MODE_OPAQUE, cells.labelRunOrder(page), page).also {
-            it.texture = rc.glyphAtlas.pageTexture(rc, page)
-            labelRuns[page] = it
+    private fun labelRunFor(rc: RenderContext, page: Int, mode: Int) = labelRuns[labelRunKey(page, mode)]
+        ?: Run(null, mode, cells.labelRunOrder(page, mode), page).also {
+            it.texture = rc.labelAtlas.pageTexture(rc, page)
+            labelRuns[labelRunKey(page, mode)] = it
             runs.add(it)
         }
 
@@ -864,7 +856,7 @@ internal class QuadBatch(
                         runsByMode[run.mode].remove(image)
                         cells.releaseRunOrder(image)
                     }
-                    else if (run.isGlyphs) labelRuns.remove(run.page) else leaderRuns[run.mode] = null
+                    else if (run.isLabel) labelRuns.remove(labelRunKey(run.page, run.mode)) else leaderRuns[run.mode] = null
                 }
             }
         }
@@ -879,7 +871,7 @@ internal class QuadBatch(
             for (j in run.slots.indices) {
                 val slot = run.slots[j]
                 slot.quad = quad
-                quad += slot.quadCount
+                quad++
             }
             run.quadCount = quad - run.firstQuad
         }
@@ -895,58 +887,42 @@ internal class QuadBatch(
         isLayoutDirty = false
     }
 
-    /** Writes [slot]'s quads into their chunks: its icon, its label's glyphs, or its leader. */
+    /** Writes [slot]'s quad into its chunk: its icon, its label, or its leader. */
     private fun writeQuads(slot: Slot) = when {
-        slot.textLayout != null -> writeGlyphs(slot)
+        slot.labelImage != null -> writeLabel(slot)
         slot.leaderOf != null -> writeLeader(slot)
         else -> writeIcon(slot)
     }
 
     /**
-     * Writes a label's glyph quads: each at its anchor point (a placemark's icon's, or a standalone label's own), sized
-     * and offset by its place in the text image (see [packLabelRecord]), sampling its atlas place.
+     * Writes a label's quad: at its anchor point (a placemark's icon's, or a standalone label's own), sized and offset as
+     * its text image (see [packLabelRecord]), sampling its atlas place.
      */
-    private fun writeGlyphs(slot: Slot) {
-        val textLayout = slot.textLayout ?: return
-        if (slot.quad < 0) return // not placed yet; the next layout writes it
+    private fun writeLabel(slot: Slot) {
+        val image = slot.labelImage ?: return
+        val quad = slot.quad
+        if (quad < 0) return // not placed yet; the next layout writes it
         val point = slot.labelOf?.point ?: slot.point
         val px = (point.x - origin.x).toFloat().toRawBits()
         val py = (point.y - origin.y).toFloat().toRawBits()
         val pz = (point.z - origin.z).toFloat().toRawBits()
         val record = slot.record
         val visible = if (slot.isVisible) 1 shl 24 else 0
-        val s = slot.labelScale
-        val size = cells.glyphPageSize.toDouble()
-        val count = minOf(slot.quadCount, textLayout.glyphCount)
-        for (i in 0 until count) {
-            val entry = textLayout.entries[i] ?: continue
-            val quad = slot.quad + i
-            val data = chunks.dataFor(quad)
-            val glyphSize = packShorts(quarterPixels(entry.width * s), quarterPixels(entry.height * s))
-            val glyphOffset = packShorts(
-                quarterPixels((slot.labelOffsetX - textLayout.quadX[i]) * s),
-                quarterPixels((slot.labelOffsetY - textLayout.quadY[i]) * s)
-            )
-            val u0 = unsignedShort(entry.x / size)
-            val v0 = unsignedShort(entry.y / size)
-            val u1 = unsignedShort((entry.x + entry.width) / size)
-            val v1 = unsignedShort((entry.y + entry.height) / size)
-            var offset = chunks.offsetOf(quad)
-            for (corner in 0 until VERTICES_PER_QUAD) {
-                data[offset] = px
-                data[offset + 1] = py
-                data[offset + 2] = pz
-                data[offset + 3] = corner or record[0] or visible
-                data[offset + 4] = record[1] // outline color
-                data[offset + 5] = glyphSize
-                data[offset + 6] = glyphOffset
-                data[offset + 7] = record[4] // rotation, no tilt
-                data[offset + 8] = record[5] // minimum scale, label depth bias
-                data[offset + 9] = record[6] // text color
-                data[offset + 10] = record[7] // eye-distance scaling threshold
-                data[offset + 11] = (if (corner and 1 != 0) u1 else u0) or ((if (corner and 2 != 0) v1 else v0) shl 16)
-                offset += DrawableQuadBatch.STRIDE_INTS
-            }
+        val size = cells.labelPageSize.toDouble()
+        val u0 = unsignedShort(image.x / size)
+        val v0 = unsignedShort(image.y / size)
+        val u1 = unsignedShort((image.x + image.width) / size)
+        val v1 = unsignedShort((image.y + image.height) / size)
+        val data = chunks.dataFor(quad)
+        var offset = chunks.offsetOf(quad)
+        for (corner in 0 until VERTICES_PER_QUAD) {
+            data[offset] = px
+            data[offset + 1] = py
+            data[offset + 2] = pz
+            data[offset + 3] = corner or record[0] or visible
+            record.copyInto(data, offset + 4, 1, RECORD_VERTEX_INTS)
+            data[offset + 11] = (if (corner and 1 != 0) u1 else u0) or ((if (corner and 2 != 0) v1 else v0) shl 16)
+            offset += DrawableQuadBatch.STRIDE_INTS
         }
     }
 
@@ -1014,9 +990,7 @@ internal class QuadBatch(
         record[0] = (rotationRelative shl 8) or (tiltRelative shl 16)
 
         // Int 4: billboard normal as signed normalized bytes, zero when billboarding is off.
-        record[1] = if (placemark.isBillboardingEnabled) packBytes(
-            signedByte(normal.x), signedByte(normal.y), signedByte(normal.z), 0
-        ) else 0
+        record[1] = if (placemark.isBillboardingEnabled) normalBytes(normal) else 0
 
         // Ints 5 and 6: width, height, offset x and offset y as shorts in quarter pixels.
         val w: Double
@@ -1037,6 +1011,7 @@ internal class QuadBatch(
         }
         attributes.imageOffset.offsetForSize(w, h, scratchOffset)
         record[2] = packShorts(quarterPixels(w * scaleX), quarterPixels(h * scaleY))
+        // The offset y is also what a billboarded icon is raised by: iconLiftQuarterPixels packs it the same way.
         record[3] = packShorts(quarterPixels(scratchOffset.x * scaleX), quarterPixels(scratchOffset.y * scaleY))
 
         // Ints 7 and 8: rotation / pi, tilt / pi, minimum image scale / 32 as signed normalized shorts, and the depth
@@ -1063,37 +1038,31 @@ internal class QuadBatch(
     }
 
     /**
-     * Packs a label's record as [Placemark] or [Label] draws it: its text image of [textLayout]'s size scaled by the
-     * label scale, offset by the label's text offset and turned by [rotation] about it (relative to the globe with
-     * [rotationRelative]), at its anchor point and depth, with a placemark's eye-distance scaling ([threshold],
-     * negative when off) and [minimumScale], in the text and outline colors. The glyphs' own sizes and
-     * places come from the layout when the quads are written ([writeGlyphs]); the record holds what they share, and the
-     * label's scale and offset, so any change of them is seen by comparing records.
+     * Packs a label's record as [Placemark] or [Label] draws it: its text [image] scaled by the label scale, offset by
+     * the label's text offset and turned by [rotation] about it (relative to the globe with [rotationRelative]), at its
+     * anchor point and depth, with a placemark's eye-distance scaling ([threshold], negative when off) and
+     * [minimumScale]. The image holds the label's colors, so the quad is drawn in white, as the individual path draws
+     * the image.
      *
      * @return the label's largest screen extent from its point in pixels, for the cell's culling margin
      */
     private fun packLabelRecord(
-        attributes: TextAttributes, textLayout: TextLayout, minimumScale: Double, threshold: Double, stackRank: Int,
+        attributes: TextAttributes, image: LabelAtlas.Entry, minimumScale: Double, threshold: Double, stackRank: Int,
         rotation: Double, rotationRelative: Boolean, label: Slot, record: IntArray
     ): Double {
-        val w = textLayout.width.toDouble()
-        val h = textLayout.height.toDouble()
+        val w = image.width.toDouble()
+        val h = image.height.toDouble()
         val s = attributes.scale
         attributes.textOffset.offsetForSize(w, h, scratchOffset)
-        label.labelScale = s
-        label.labelOffsetX = scratchOffset.x
-        label.labelOffsetY = scratchOffset.y
         record.fill(0)
         record[0] = if (rotationRelative) 1 shl 8 else 0
-        // Int 4: the outline color as premultiplied bytes 0 to 127 (see QuadBatchProgram), clear without outline.
-        record[1] = if (attributes.isOutlineEnabled && attributes.outlineWidth > 0f) outlineBytes(attributes.outlineColor)
-        else 0
-        record[2] = s.toFloat().toRawBits()
+        // Int 4: no billboard normal; a billboarded placemark's label takes its icon's (see updateLabel).
+        record[2] = packShorts(quarterPixels(w * s), quarterPixels(h * s))
         record[3] = packShorts(quarterPixels(scratchOffset.x * s), quarterPixels(scratchOffset.y * s))
         record[4] = packShorts(signedShort(normalizeRadians(rotation) / PI), 0)
         // The second short (vertexAngles.w): the label's depth bias in depth steps, over its icon's.
         record[5] = packShorts(signedShort(minimumScale / MAX_MINIMUM_SCALE), labelDepthUnits(stackRank))
-        record[6] = premultipliedBytes(attributes.textColor)
+        record[6] = WHITE_BYTES
         record[7] = threshold.toFloat().toRawBits()
         val sa = abs(s)
         return (max(w, h) * sa + max(abs(scratchOffset.x * sa), abs(scratchOffset.y * sa))) * max(1.0, minimumScale)
@@ -1114,6 +1083,45 @@ internal class QuadBatch(
         record[2] = packShorts(quarterPixels(width.toDouble()), 0)
         record[6] = premultipliedBytes(color)
         record[7] = length.toFloat().toRawBits()
+    }
+
+    /**
+     * Raises the top of a billboarded [placemark]'s leader with its icon, as [Placemark] raises the point the leader
+     * ends at: the surface normal in ints 7 and 8 (vertexAngles x, y, z) with the icon's offset in quarter pixels
+     * (vertexAngles w, raw), and the icon's eye-distance scaling, which scales that offset: its minimum scale
+     * (vertexSize y) and threshold in whole meters, negative when off (vertexSize z and w: low and high shorts).
+     */
+    private fun packLeaderLift(
+        rc: RenderContext, placemark: Placemark, attributes: PlacemarkAttributes, icon: Slot, record: IntArray
+    ) {
+        val normal = icon.normal
+        record[2] = packShorts(record[2] and 0xFFFF, signedShort(attributes.minimumImageScale / MAX_MINIMUM_SCALE))
+        val threshold = if (placemark.isEyeDistanceScaling) {
+            placemark.eyeDistanceScalingThreshold.roundToLong().coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+        } else -1
+        record[3] = packShorts(threshold, threshold shr 16)
+        record[4] = packShorts(signedShort(normal.x), signedShort(normal.y))
+        record[5] = packShorts(signedShort(normal.z), iconLiftQuarterPixels(rc, attributes))
+    }
+
+    /**
+     * The vertical offset of the icon [attributes] draw, in quarter pixels before eye-distance scaling, as [packRecord]
+     * packs it: what a billboarded placemark is raised by, along its surface normal, per pixel of camera tilt.
+     */
+    private fun iconLiftQuarterPixels(rc: RenderContext, attributes: PlacemarkAttributes): Int {
+        val texture = attributes.imageSource?.let { rc.getTexture(it, null, false) }
+        val h: Double
+        val scaleY: Double
+        if (texture != null) {
+            h = texture.height.toDouble()
+            scaleY = attributes.imageScaleY
+        } else {
+            h = Placemark.PLACEHOLDER_IMAGE_SIZE
+            scaleY = 1.0
+        }
+        val w = texture?.width?.toDouble() ?: Placemark.PLACEHOLDER_IMAGE_SIZE
+        attributes.imageOffset.offsetForSize(w, h, scratchOffset)
+        return quarterPixels(scratchOffset.y * scaleY)
     }
 
     companion object {
@@ -1140,8 +1148,8 @@ internal class QuadBatch(
         }
         /** Visited frames between forced full evaluations of a placemark whose state is reused, staggered. */
         const val LOD_REFRESH_PERIOD = 4
-        /** Frames a label's glyph quads stay in the cell's data while hidden. */
-        const val GLYPH_RELEASE_FRAMES = 240L
+        /** Frames a label's quad stays in the cell's data while hidden. */
+        const val LABEL_RELEASE_FRAMES = 240L
         /** Frames a disabled member keeps its slot (hidden) while its cell is in view. */
         const val SKIPPED_RELEASE_FRAMES = 300L
         /** Frames out of view after which a cell trims what it can make again (see onCulledFrame). */
@@ -1250,14 +1258,20 @@ internal class QuadBatch(
         }
 
         /**
-         * [color] premultiplied by its alpha, as signed normalized bytes 0 to 127: a glyph's outline color in the
-         * vertex normal (see [QuadBatchProgram]).
+         * Flag in a label's vertexFlags z (byte 2, the icons' tilt relative to globe): the quad is raised by the icon's
+         * offset in vertexAngles y rather than by its own, and never tilted (see QuadBatchProgram).
          */
-        internal fun outlineBytes(color: Color): Int {
-            val alpha = color.alpha.coerceIn(0f, 1f)
-            fun byte(v: Float) = (v.coerceIn(0f, 1f) * 127f).roundToInt()
-            return packBytes(byte(color.red * alpha), byte(color.green * alpha), byte(color.blue * alpha), byte(alpha))
-        }
+        internal const val LIFT_BY_ICON = 2
+
+        /** A unit [normal] as signed normalized bytes, the fourth zero. */
+        private fun normalBytes(normal: Vec3) =
+            packBytes(signedByte(normal.x), signedByte(normal.y), signedByte(normal.z), 0)
+
+        /** Opaque white as premultiplied bytes: the tint of a label's quad. */
+        private const val WHITE_BYTES = -1
+
+        /** The key of the run of labels from atlas [page] in [mode]. */
+        private fun labelRunKey(page: Int, mode: Int) = page * MODE_COUNT + mode
 
         /** The position of a [Placemark] or [Label]. */
         internal fun positionOf(member: AbstractRenderable) = (member as Movable).referencePosition

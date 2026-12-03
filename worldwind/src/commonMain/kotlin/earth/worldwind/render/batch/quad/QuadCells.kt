@@ -20,8 +20,8 @@ internal class QuadCells(offset: Globe.Offset = Globe.Offset.Center) :
     BatchCells<AbstractRenderable, QuadBatch>(offset, MAX_CELL_ICONS) {
     /** Uploads of changed chunks per frame, shared by every cell of this index. */
     val uploadBudget = UploadBudget(MAX_CHUNK_UPLOADS_PER_FRAME)
-    /** Whether a cell drew a label from the window's glyph atlas: the atlas's copies are then flushed every frame. */
-    var usesGlyphs = false
+    /** Whether a cell drew a label from the window's label atlas: the atlas's copies are then flushed every frame. */
+    var usesLabelAtlas = false
     /** An image's draw order, and the number of runs of it in this index's cells. */
     private class RunOrder(val order: Long) {
         var runs = 0
@@ -66,19 +66,19 @@ internal class QuadCells(offset: Globe.Offset = Globe.Offset.Center) :
     fun leaderRunOrder(mode: Int) = LEADER_RUN_ORDER + mode
 
     /**
-     * The fixed draw order of the run of labels from glyph atlas [page]: after every icon run, so a label draws over its
-     * own icon at the same depth, as the individual path draws it after the icon.
+     * The fixed draw order of the run of labels from label atlas [page] in [mode]: after every icon run, so a label
+     * draws over its own icon at the same depth, as the individual path draws it after the icon.
      */
-    fun labelRunOrder(page: Int) = LABEL_RUN_ORDER + page
+    fun labelRunOrder(page: Int, mode: Int) = LABEL_RUN_ORDER + page.toLong() * QuadBatch.MODE_COUNT + mode
 
-    /** The size of the window's glyph atlas pages, for the glyphs' texture coordinates; set with the first label. */
-    var glyphPageSize = 1
+    /** The size of the window's label atlas pages, for the labels' texture coordinates; set with the first label. */
+    var labelPageSize = 1
 
     override fun onFrameEnd(rc: RenderContext) {
-        if (!usesGlyphs) return
-        // Copies of glyphs placed while laying labels out, and of pages made new, draw before this frame's labels;
+        if (!usesLabelAtlas) return
+        // Copies of text images placed while laying labels out, and of pages made new, draw before this frame's labels;
         // a frame whose labels all kept their state still offers the copies the GL thread has not confirmed.
-        val atlas = rc.glyphAtlas
+        val atlas = rc.labelAtlas
         atlas.beginUse(rc)
         atlas.flushCopies(rc)
     }

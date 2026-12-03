@@ -7,15 +7,14 @@ import earth.worldwind.render.program.BasicShaderProgram
 import earth.worldwind.util.kgl.KglUniformLocation
 
 /**
- * Draws batched placemark icons, leaders and label glyphs ([DrawableQuadBatch]). The vertex shader does per icon what
+ * Draws batched placemark icons, leaders and labels ([DrawableQuadBatch]). The vertex shader does per icon what
  * [earth.worldwind.shape.Placemark] does on the CPU for each icon: eye-distance scaling, billboard lift along the
  * surface normal, projection with a depth offset ([earth.worldwind.render.RenderContext.projectWithDepth]) and the
  * screen-space image transform (pivot offset, rotation, tilt). A leader is a quad of a screen-space width between its
- * ground point and its place point, selected by a flag in the corner byte. Label glyphs are quads of the icon's kind,
- * colored from their [earth.worldwind.render.GlyphAtlas] coverage ([loadGlyphPass]): each glyph's fill composed over
- * its outline in the fragment stage, plus, in the opaque pass, its fill again one depth step nearer. The fragment stage matches [BasicShaderProgram] without
- * pick mode (picking frames bypass the batch), plus an alpha range that splits a batch into an opaque pass and a soft
- * one.
+ * ground point and its place point, selected by a flag in the corner byte. A label is a quad of the icon's kind, its
+ * text image sampled from a [earth.worldwind.render.LabelAtlas] page. The fragment stage matches [BasicShaderProgram]
+ * without pick mode (picking frames bypass the batch), plus an alpha range that splits a batch into an opaque pass and
+ * a soft one.
  */
 internal class QuadBatchProgram : AbstractShaderProgram() {
     override var programSources = arrayOf(
@@ -28,21 +27,23 @@ internal class QuadBatchProgram : AbstractShaderProgram() {
             uniform vec3 depth;      /* horizon distance, depth offset, one step of the depth buffer */
             uniform bool enableTexture;
             uniform mat3 texCoordMatrix;
-            uniform float glyphPass; /* 0 icons and leaders, 1 glyphs (fill over outline), 2 glyph fills */
 
             /* Compact vertex format, see DrawableQuadBatch. */
             attribute vec3 vertexPoint;      /* point relative to the batch origin */
-            attribute vec4 vertexFlags;      /* corner (0-3, plus 4 for a leader), rotation and tilt relative to globe, visible */
-            attribute vec4 vertexNormal;     /* billboard normal, zero when billboarding is off; leader direction; glyph outline color */
-            attribute vec4 vertexSize;       /* width, height, offset x, offset y in quarter pixels (before scaling) */
-            attribute vec4 vertexAngles;     /* rotation / pi, tilt / pi, minimum image scale / 32, depth bias in steps */
+            attribute vec4 vertexFlags;      /* corner (0-3, plus 4 for a leader), rotation and tilt relative to globe
+                                                (2: a label raised by its icon's offset), visible */
+            attribute vec4 vertexNormal;     /* billboard normal, zero when billboarding is off; leader direction */
+            attribute vec4 vertexSize;       /* width, height, offset x, offset y in quarter pixels (before scaling);
+                                                leader: width, icon's minimum scale, icon's threshold (low, high) */
+            attribute vec4 vertexAngles;     /* rotation / pi, tilt / pi (a raised label: its icon's offset y), minimum
+                                                image scale / 32, depth bias in steps; leader: billboard normal, icon's
+                                                offset y */
             attribute vec4 vertexColor;      /* premultiplied */
             attribute float vertexThreshold; /* eye-distance scaling threshold in meters, negative when off; leader length */
-            attribute vec2 vertexTexCoord;   /* the corner's texture coordinate: 0 or 1 (icons), an atlas place (glyphs) */
+            attribute vec2 vertexTexCoord;   /* the corner's texture coordinate: 0 or 1 (icons), an atlas place (labels) */
 
             varying vec2 texCoord;
             varying vec4 color;
-            varying vec4 outlineColor; /* a glyph's, premultiplied */
 
             const float PI = 3.141592653589793;
 
@@ -51,17 +52,40 @@ internal class QuadBatchProgram : AbstractShaderProgram() {
                 gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
                 texCoord = vec2(0.0);
                 color = vec4(0.0);
-                outlineColor = vec4(0.0);
+            }
+
+            /* The eye-distance scale of an icon at distance dist: between its minimum scale and 1, or 1 when its
+               threshold is negative (off). */
+            float iconScale(float threshold, float minScale, float dist) {
+                return threshold < 0.0 ? 1.0 : clamp(threshold / dist, minScale, 1.0);
+            }
+
+            /* How far a billboarded icon at distance dist is raised along its surface normal, for its offset y in
+               pixels: one pixel at that distance per pixel of offset, by the sine of the camera tilt. */
+            float lift(float offsetPixels, float dist) {
+                return offsetPixels * camera.z * dist * sin(camera.y);
             }
 
             /* A leader: a quad of screen-space width from its ground point (corners 0, 1) to its place point
-               (corners 2, 3), each vertex at its own end, the other end along the direction by the length. */
+               (corners 2, 3), each vertex at its own end, the other end along the direction by the length. The place
+               end is raised with a billboarded icon, as its icon is. */
             void leader(float corner) {
-                vec4 clip = projection * (modelview * vec4(vertexPoint, 1.0));
+                bool isPlaceEnd = corner > 1.5;
+                vec3 other = vertexPoint + vertexNormal.xyz * (isPlaceEnd ? -vertexThreshold : vertexThreshold);
+                vec3 placePoint = isPlaceEnd ? vertexPoint : other;
+                float dist = camera.w > 0.0 ? camera.w : length(placePoint - eyePoint);
+                /* The icon's threshold in whole meters as two shorts, low then high; the low one read back as
+                   unsigned. */
+                float threshold = vertexSize.w * 65536.0 + (vertexSize.z < 0.0 ? vertexSize.z + 65536.0 : vertexSize.z);
+                float offsetPixels = floor(vertexAngles.w * 32767.0 + 0.5) * 0.25
+                    * iconScale(threshold, vertexSize.y / 32767.0 * 32.0, dist);
+                vec3 raise = vertexAngles.xyz * lift(offsetPixels, dist);
+                vec3 point = isPlaceEnd ? vertexPoint + raise : vertexPoint;
+                if (!isPlaceEnd) other += raise;
+                vec4 clip = projection * (modelview * vec4(point, 1.0));
                 /* Corner 0 on the right of the ground-to-place direction, so the quad's triangles face the viewer
                    (back faces are culled). */
                 float side = 1.0 - mod(corner, 2.0) * 2.0;
-                vec3 other = vertexPoint + vertexNormal.xyz * (corner < 1.5 ? vertexThreshold : -vertexThreshold);
                 vec4 otherClip = projection * (modelview * vec4(other, 1.0));
                 /* Near plane distance of the perspective projection; an end behind it slides along the leader. */
                 float near = projection[3][2] / (projection[2][2] - 1.0) * 1.001;
@@ -82,7 +106,6 @@ internal class QuadBatchProgram : AbstractShaderProgram() {
                 gl_Position = vec4((ndc + shift / halfViewport) * clip.w, clip.z, clip.w);
                 texCoord = vec2(0.0);
                 color = vertexColor;
-                outlineColor = vec4(0.0);
             }
 
             void main() {
@@ -94,13 +117,15 @@ internal class QuadBatchProgram : AbstractShaderProgram() {
                 float dist = camera.w > 0.0 ? camera.w : length(point - eyePoint);
 
                 /* Scale distant icons down, between the minimum image scale and 1. */
-                float minScale = vertexAngles.z * 32.0;
-                float scale = vertexThreshold < 0.0 ? 1.0 : clamp(vertexThreshold / dist, minScale, 1.0);
+                float scale = iconScale(vertexThreshold, vertexAngles.z * 32.0, dist);
                 vec4 size = vertexSize * (0.25 * scale);
 
                 /* Lift billboarded icons along the surface normal by their offset so they do not cut into the terrain.
-                   Glyph quads hold their outline color in the normal and are never billboarded. */
-                if (glyphPass < 0.5) point += vertexNormal.xyz * (size.w * camera.z * dist * sin(camera.y));
+                   A billboarded placemark's label is raised with its icon, by the icon's offset, held in place of the
+                   tilt labels never have; it shares the icon's eye-distance scaling. Standalone labels hold no normal. */
+                bool liftsByIcon = vertexFlags.z > 1.5;
+                float offsetPixels = liftsByIcon ? floor(vertexAngles.y * 32767.0 + 0.5) * 0.25 * scale : size.w;
+                point += vertexNormal.xyz * lift(offsetPixels, dist);
 
                 vec4 eye = modelview * vec4(point, 1.0);
                 vec4 clip = projection * eye;
@@ -122,9 +147,9 @@ internal class QuadBatchProgram : AbstractShaderProgram() {
                 vec2 corner = vec2(mod(vertexFlags.x, 2.0), floor(vertexFlags.x * 0.5));
                 vec2 p = corner * size.xy - size.zw;
                 float imageRotation = vertexAngles.x * PI;
-                float imageTilt = vertexAngles.y * PI;
+                float imageTilt = liftsByIcon ? 0.0 : vertexAngles.y * PI;
                 float rotation = vertexFlags.y > 0.5 ? camera.x - imageRotation : -imageRotation;
-                float tilt = vertexFlags.z > 0.5 ? camera.y + imageTilt : imageTilt;
+                float tilt = vertexFlags.z > 0.5 && !liftsByIcon ? camera.y + imageTilt : imageTilt;
                 float c = cos(rotation);
                 float s = sin(rotation);
                 p = vec2(p.x * c - p.y * s, p.x * s + p.y * c);
@@ -132,10 +157,8 @@ internal class QuadBatchProgram : AbstractShaderProgram() {
                    tilted icon is not clipped by what it stands on, whatever the depth buffer's bits. The bias is in
                    steps of the depth buffer: vertexAngles.w holds it as a raw short. Of icons at one position each
                    later one (insertion order) sits nearer, so it wins as on the individual path; a label sits nearer
-                   than its icon, so the icon's soft edges, drawn after it, do not blend over its text. The opaque
-                   pass's glyph fills sit one more step nearer than the glyphs, so a neighbouring glyph's outline never
-                   covers a fill. */
-                float bias = floor(vertexAngles.w * 32767.0 + 0.5) + (glyphPass > 1.5 ? 1.0 : 0.0);
+                   than its icon, so the icon's soft edges, drawn after it, do not blend over its text. */
+                float bias = floor(vertexAngles.w * 32767.0 + 0.5);
                 float windowZ = screenZ - p.y * sin(tilt) / 16777216.0 - bias * depth.z;
                 vec3 window = vec3(screen.x + p.x, screen.y + p.y * cos(tilt), windowZ);
 
@@ -145,10 +168,6 @@ internal class QuadBatchProgram : AbstractShaderProgram() {
 
                 if (enableTexture) texCoord = (texCoordMatrix * vec3(vertexTexCoord, 1.0)).st;
                 color = vertexColor;
-                /* A glyph's outline color: premultiplied bytes 0 to 127 in the normal, decoded so that 0 is 0 under
-                   both the GLES 2 ((2c + 1) / 255) and GLES 3 (c / 127) signed normalized rules. */
-                outlineColor = glyphPass > 0.5 ? clamp((vertexNormal - 1.0 / 255.0) * (255.0 / 254.0), 0.0, 1.0)
-                    : vec4(0.0);
             }
         """.trimIndent(),
         """
@@ -159,25 +178,15 @@ internal class QuadBatchProgram : AbstractShaderProgram() {
             uniform bool enableTexture;
             uniform float opacity;
             uniform vec2 alphaRange;  /* fragments drawn by this pass: alphaRange.x <= alpha < alphaRange.y */
-            uniform float glyphPass;  /* 0 the texture's RGBA (icons), 1 red over green (glyphs), 2 its red (fills) */
             uniform sampler2D texSampler;
 
             varying vec2 texCoord;
             varying vec4 color;
-            varying vec4 outlineColor;
 
             void main() {
                 vec4 texel = enableTexture ? texture2D(texSampler, texCoord) : vec4(1.0);
-                if (glyphPass > 0.5) {
-                    /* A glyph page holds coverage, not color: fill in red, glyph with outline in green. A glyph is its
-                       fill over its outline, composed here as its text image is, so a soft glyph edge is one fragment:
-                       blending (or OIT) never separates the fill from the outline. */
-                    vec4 fill = color * texel.r;
-                    gl_FragColor = (glyphPass > 1.5 ? fill : fill + outlineColor * (texel.g * (1.0 - fill.a))) * opacity;
-                } else {
-                    /* Modulate the RGBA color with the texel. */
-                    gl_FragColor = color * texel * opacity;
-                }
+                /* Modulate the RGBA color with the texel. */
+                gl_FragColor = color * texel * opacity;
                 /* Skip near-transparent fragments (filtered icon halos) so they don't write depth, and fragments that
                    belong to the other pass (see DrawableQuadBatch.alphaPass). */
                 if (gl_FragColor.a < alphaRange.x || gl_FragColor.a >= alphaRange.y) discard;
@@ -201,8 +210,6 @@ internal class QuadBatchProgram : AbstractShaderProgram() {
     private var alphaRangeId = KglUniformLocation.NONE
     private var enableTextureId = KglUniformLocation.NONE
     private var texCoordMatrixId = KglUniformLocation.NONE
-    private var glyphPassId = KglUniformLocation.NONE
-    private var glyphPass = GLYPH_PASS_NONE
     private val array = FloatArray(16)
 
     override fun initProgram(dc: DrawContext) {
@@ -221,20 +228,6 @@ internal class QuadBatchProgram : AbstractShaderProgram() {
         texCoordMatrix.transposeToArray(array, 0) // 3 x 3 identity matrix
         gl.uniformMatrix3fv(texCoordMatrixId, 1, false, array, 0)
         gl.uniform1i(gl.getUniformLocation(program, "texSampler"), 0) // GL_TEXTURE0
-        glyphPassId = gl.getUniformLocation(program, "glyphPass")
-        glyphPass = GLYPH_PASS_NONE
-        gl.uniform1f(glyphPassId, GLYPH_PASS_NONE.toFloat())
-    }
-
-    /**
-     * Selects what the next draws are: icons and leaders ([GLYPH_PASS_NONE]), glyphs, each its fill over its outline
-     * ([GLYPH_PASS_GLYPH]), or glyph fills alone, one depth step nearer ([GLYPH_PASS_FILL]).
-     */
-    fun loadGlyphPass(pass: Int) {
-        if (glyphPass != pass) {
-            glyphPass = pass
-            gl.uniform1f(glyphPassId, pass.toFloat())
-        }
     }
 
     /** Loads the camera state of [drawable]'s frame and the fragments its pass draws. Called once per batch. */
@@ -279,9 +272,5 @@ internal class QuadBatchProgram : AbstractShaderProgram() {
         const val MIN_ALPHA = 0.001f
         /** Fragments at or above this alpha (254.5 / 255) are opaque: drawn by the opaque pass, with depth writes. */
         const val OPAQUE_ALPHA = 0.998f
-        /** Glyph passes, see [loadGlyphPass]. */
-        const val GLYPH_PASS_NONE = 0
-        const val GLYPH_PASS_GLYPH = 1
-        const val GLYPH_PASS_FILL = 2
     }
 }

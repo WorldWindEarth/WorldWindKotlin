@@ -22,12 +22,12 @@ open class RenderableLayer @JvmOverloads constructor(displayName: String? = null
      * Draws this layer's placemarks (icons, labels and leaders) and labels in batches, one per spatial cell:
      * per-placemark work is cached across frames and done on the GPU, quads sharing a texture are drawn with one draw call per cell, and
      * cells out of view are skipped without touching their placemarks, nor running their level-of-detail selectors.
-     * Labels are drawn from a glyph atlas shared by the window's layers. Placemarks drawn on top of everything, without
-     * an image, or with a label the batch cannot draw (billboarded, without the depth test, in a translucent color, or
-     * a text that needs shaping) are still drawn individually, as are translucent icons and leaders and ones without
-     * the depth test unless [earth.worldwind.WorldWind.isOitEnabled] blends them in the order-independent transparency
-     * pass. A label is batched as a placemark's label is, and drawn individually in the same cases, or when drawn on
-     * top of everything or with a depth offset of its own. Picking frames draw placemarks individually, only those in cells that intersect the pick frustum. Each
+     * Labels are drawn as icons, from their text images packed in an atlas shared by the window's layers. Placemarks
+     * drawn on top of everything or without an image are still drawn individually, as are
+     * translucent icons, labels and leaders and ones without the depth test unless
+     * [earth.worldwind.WorldWind.isOitEnabled] blends them in the order-independent transparency pass; so are labels
+     * whose text image finds no room in the atlas. A label is batched as a placemark's label is, and drawn
+     * individually in the same cases, or when drawn on top of everything or with a depth offset of its own. Picking frames draw placemarks individually, only those in cells that intersect the pick frustum. Each
      * window, and each copy of a continuous 2D map, is batched on its own. Off by default.
      *
      * A batched placemark keeps the outcome of its [earth.worldwind.shape.Placemark.LevelOfDetailSelector] and

@@ -28,7 +28,7 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
- * Checks that a batching layer draws a standalone [Label] from the window's glyph atlas, as [Label.makeDrawable] places
+ * Checks that a batching layer draws a standalone [Label] from the window's label atlas, as [Label.makeDrawable] places
  * its text image (offset, scale, rotation in both modes), and draws it individually when the batch cannot.
  */
 class LabelBatchTest {
@@ -51,7 +51,7 @@ class LabelBatchTest {
 
     private fun label(text: String = "label") = Label(Position.fromDegrees(50.45, 30.52, 0.0), text)
 
-    private fun layoutOf(label: Label) = assertNotNull(rc.glyphAtlas.layout(rc, label.text!!, label.attributes))
+    private fun imageOf(label: Label) = assertNotNull(rc.labelAtlas.image(rc, label.text!!, label.attributes))
 
     /** One frame of [label] through [batch]; returns the label's slot and the queued opaque batch drawable. */
     private fun frame(cells: QuadCells, batch: QuadBatch, label: Label): DrawableQuadBatch? {
@@ -59,7 +59,7 @@ class LabelBatchTest {
         cells.beginFrame(rc)
         batch.beginFrame(rc)
         batch.resolvePlacePoint(rc, label, Vec3())
-        assertTrue(batch.updateLabel(rc, label, label.attributes, layoutOf(label)))
+        batch.updateLabel(rc, label, label.attributes, imageOf(label), assertNotNull(Label.batchMode(rc, label.attributes)))
         batch.endFrame(rc)
         val queue = rc.drawableQueue!!
         return (0 until queue.count).mapNotNull { queue.getDrawable(it) as? DrawableQuadBatch }
@@ -67,17 +67,17 @@ class LabelBatchTest {
     }
 
     @Test
-    fun aLabelIsAQuadPerGlyphAtItsOwnPoint() {
+    fun aLabelIsOneQuadAtItsOwnPoint() {
         val cells = QuadCells()
         val batch = QuadBatch(cells, null)
         val label = label()
         val drawable = assertNotNull(frame(cells, batch, label))
         assertEquals(1, drawable.segmentCount)
-        assertTrue(drawable.isGlyphSegment(0))
-        assertEquals(5, drawable.segmentSize(0), "one quad per glyph of 'label'")
+        assertTrue(drawable.isLabelSegment(0))
+        assertEquals(1, drawable.segmentSize(0), "one quad: the text image")
         val slot = assertNotNull(cells.slotOf(label))
         assertTrue(slot.isOwn && !slot.isIcon && slot.isVisible)
-        assertSame(layoutOf(label), slot.textLayout)
+        assertSame(imageOf(label), slot.labelImage)
         cells.clear()
     }
 
@@ -94,12 +94,15 @@ class LabelBatchTest {
             }
             frame(cells, batch, label)
             val slot = assertNotNull(cells.slotOf(label))
-            val layout = layoutOf(label)
-            // makeDrawable offsets the text image of the layout's size by the text offset, then scales it.
-            val offset = label.attributes.textOffset.offsetForSize(layout.width.toDouble(), layout.height.toDouble(), Vec2())
-            assertEquals(offset.x, slot.labelOffsetX)
-            assertEquals(offset.y, slot.labelOffsetY)
-            assertEquals(1.5, slot.labelScale)
+            val image = imageOf(label)
+            // makeDrawable offsets the text image by the text offset, then scales it: the record in quarter pixels.
+            val offset = label.attributes.textOffset.offsetForSize(image.width.toDouble(), image.height.toDouble(), Vec2())
+            fun low(v: Int) = (v and 0xFFFF).toShort() / 4.0
+            fun high(v: Int) = (v shr 16).toShort() / 4.0
+            assertEquals(image.width * 1.5, low(slot.record[2]), 0.25)
+            assertEquals(image.height * 1.5, high(slot.record[2]), 0.25)
+            assertEquals(offset.x * 1.5, low(slot.record[3]), 0.25)
+            assertEquals(offset.y * 1.5, high(slot.record[3]), 0.25)
             // Rotation about the text offset point, relative to the globe when asked: the shader turns it by the heading.
             assertEquals(mode == OrientationMode.RELATIVE_TO_GLOBE, slot.record[0] and (1 shl 8) != 0, "$mode")
             val rotation = (slot.record[4] and 0xFFFF).toShort() / 32767.0 * PI
@@ -119,8 +122,9 @@ class LabelBatchTest {
         val optedOut = object : Label(Position.fromDegrees(50.45, 30.52, 0.0), "label") {
             override fun canDrawBatched(rc: RenderContext) = false
         }
-        // Laid out ahead, so the batch draws the text although the test frustum does not hold the label's point.
-        layoutOf(plain)
+        // Rendered ahead, so the batch draws the text although the test frustum does not hold the label's point.
+        imageOf(plain)
+        imageOf(shaped)
         val layer = RenderableLayer().apply {
             isPlacemarkBatching = true
             addAllRenderables(listOf(plain, onTop, ownDepthOffset, translucent, untested, shaped, optedOut))
@@ -128,9 +132,27 @@ class LabelBatchTest {
         rc.currentLayer = layer
         layer.render(rc)
         fun slot(label: Label) = BatchSlotStore.first(label.batchSlots) as QuadBatch.Slot?
-        assertTrue(assertNotNull(slot(plain)).isVisible, "batched")
-        for (label in listOf(onTop, ownDepthOffset, translucent, untested, shaped, optedOut)) {
+        for (label in listOf(plain, shaped)) assertTrue(assertNotNull(slot(label)).isVisible, "${label.text}: batched")
+        for (label in listOf(onTop, ownDepthOffset, translucent, untested, optedOut)) {
             assertFalse(assertNotNull(slot(label)).isVisible, "${label.text}: drawn individually, hidden in the batch")
         }
+    }
+
+    @Test
+    fun withOitTranslucentLabelsAndLabelsWithoutTheDepthTestAreBatchedToo() {
+        rc.isOitActive = true
+        val translucent = label().apply { attributes.textColor = Color(1f, 1f, 1f, 0.5f) }
+        val untested = label().apply { attributes.isDepthTest = false }
+        imageOf(translucent)
+        imageOf(untested)
+        val layer = RenderableLayer().apply {
+            isPlacemarkBatching = true
+            addAllRenderables(listOf(translucent, untested))
+        }
+        rc.currentLayer = layer
+        layer.render(rc)
+        fun slot(label: Label) = assertNotNull(BatchSlotStore.first(label.batchSlots) as QuadBatch.Slot?)
+        assertTrue(slot(translucent).isVisible && slot(translucent).mode == QuadBatch.MODE_TRANSLUCENT)
+        assertTrue(slot(untested).isVisible && slot(untested).mode == QuadBatch.MODE_NO_DEPTH_TEST)
     }
 }

@@ -8,9 +8,8 @@ import earth.worldwind.geom.Angle.Companion.ZERO
 import earth.worldwind.globe.Globe
 import earth.worldwind.render.AbstractRenderable
 import earth.worldwind.render.Color
-import earth.worldwind.render.GlyphAtlas
+import earth.worldwind.render.LabelAtlas
 import earth.worldwind.render.RenderContext
-import earth.worldwind.render.TextLayout
 import earth.worldwind.render.Texture
 import earth.worldwind.render.batch.quad.QuadBatch
 import earth.worldwind.render.image.ImageSource
@@ -156,8 +155,8 @@ open class Placemark @JvmOverloads constructor(
     protected var cameraDistance = 0.0
     /** The squared camera distance used for ordering this frame: 0 when always on top, the viewing distance in 2D. */
     private var cameraDistanceSq = 0.0
-    /** The layout of the label as a [QuadBatch] last drew it, which sizes it for picking; null if never batched. */
-    internal var batchedLabelLayout: TextLayout? = null
+    /** The label's text image a [QuadBatch] last drew, which sizes it for picking; null if never batched. */
+    internal var batchedLabelImage: LabelAtlas.Entry? = null
     /**
      * This placemark's place in the draw order of the [QuadBatch] quads, fixed the first time it is batched, so that
      * overlapping quads keep their stacking from frame to frame, in every cell and in every window. -1 until then.
@@ -267,10 +266,10 @@ open class Placemark @JvmOverloads constructor(
 
     /**
      * Shows or hides this frame's label in [batch], as [drawIndividually] would draw it: only in range, and only once
-     * its text is laid out, which happens when the place point is in the frustum. False when the batch cannot draw the
-     * label, and the placemark must be drawn individually: billboarding lifts the label by the icon's offset, which the
-     * batch does not hold; a label without the depth test, or in a translucent color, would need sorting; or its text
-     * needs shaping, or its glyphs find no room in the window's glyph atlas (see also [QuadBatch.updateLabel]).
+     * its text is rendered, which happens when the place point is in the frustum. False when the batch cannot draw the
+     * label, and the placemark must be drawn individually: a translucent label or one without the depth test needs
+     * sorting on a frame without an order-independent transparency pass ([Label.batchMode]), or its text image finds
+     * no room in the window's label atlas. A billboarded placemark's label is raised with its icon by the batch.
      */
     private fun prepareBatchedLabel(rc: RenderContext, batch: QuadBatch): Boolean {
         val text = label
@@ -279,15 +278,14 @@ open class Placemark @JvmOverloads constructor(
             return true
         }
         val attributes = activeAttributes.labelAttributes
-        val opacity = rc.currentLayer.opacity
-        if (isBillboardingEnabled || !attributes.isDepthTest || attributes.textColor.alpha * opacity < 1f ||
-            attributes.isOutlineEnabled && attributes.outlineColor.alpha * opacity < 1f) return false
-        val textLayout = rc.glyphAtlas.layout(rc, text, attributes, rc.frustum.containsPoint(placePoint)) ?: return false
-        if (textLayout === GlyphAtlas.PENDING) {
+        val mode = Label.batchMode(rc, attributes) ?: return false
+        val image = rc.labelAtlas.image(rc, text, attributes, rc.frustum.containsPoint(placePoint)) ?: return false
+        if (image === LabelAtlas.PENDING) {
             batch.hideLabel(this, isPending = true)
             return true
         }
-        return batch.updateLabel(rc, this, activeAttributes, textLayout)
+        batch.updateLabel(rc, this, activeAttributes, image, mode)
+        return true
     }
 
     private fun isLabelInRange() = !isEyeDistanceScaling ||
@@ -427,7 +425,13 @@ open class Placemark @JvmOverloads constructor(
                 val pool = rc.getDrawablePool(DrawableLines.KEY)
                 val drawable = DrawableLines.obtain(pool)
                 prepareDrawableLeader(rc, drawable)
-                rc.offerShapeDrawable(drawable, cameraDistanceSq)
+                // A translucent leader goes to the order-independent transparency pass when it is active, as a
+                // translucent icon does.
+                val leader = activeAttributes.leaderAttributes
+                if (isAlwaysOnTop || leader.outlineColor.alpha * rc.currentLayer.opacity >= 1f ||
+                    !rc.offerTranslucentDrawable(drawable, cameraDistanceSq)) {
+                    rc.offerShapeDrawable(drawable, cameraDistanceSq)
+                }
             }
         }
 
@@ -454,13 +458,19 @@ open class Placemark @JvmOverloads constructor(
             // the frustum we don't do anything. This ensures that label textures are rendered only as necessary. A label
             // drawn batched has no texture until picked: render it when its layout reaches into the pick frustum.
             val render = rc.frustum.containsPoint(placePoint) || rc.isPickMode &&
-                    batchedLabelLayout?.let { isLabelInView(rc, it.width.toDouble(), it.height.toDouble(), s) } == true
+                    batchedLabelImage?.let { isLabelInView(rc, it.width.toDouble(), it.height.toDouble(), s) } == true
             rc.getText(label, activeAttributes.labelAttributes, render)?.let { labelTexture ->
                 if (isLabelInView(rc, labelTexture.width.toDouble(), labelTexture.height.toDouble(), s)) {
                     val pool = rc.getDrawablePool(DrawableScreenTexture.KEY)
                     val drawable = DrawableScreenTexture.obtain(pool)
                     prepareDrawableLabel(rc, drawable, labelTexture)
-                    rc.offerShapeDrawable(drawable, cameraDistanceSq)
+                    // Opaque text writes depth in the sorted queue; translucent text goes to the order-independent
+                    // transparency pass when it is active (see Label.makeDrawable).
+                    if (isAlwaysOnTop ||
+                        !Label.isOitText(activeAttributes.labelAttributes, rc.currentLayer.opacity) ||
+                        !rc.offerTranslucentDrawable(drawable, cameraDistanceSq)) {
+                        rc.offerShapeDrawable(drawable, cameraDistanceSq)
+                    }
                 }
             }
         }

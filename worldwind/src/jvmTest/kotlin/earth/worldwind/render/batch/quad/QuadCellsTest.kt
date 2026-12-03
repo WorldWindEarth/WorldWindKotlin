@@ -141,7 +141,8 @@ class QuadCellsTest {
         frame(rc, layer)
         assertTrue(assertNotNull(slot(plain)).isVisible)
         assertTrue(assertNotNull(slot(labelled)).isVisible, "an opaque, depth-tested label is batched with its icon")
-        for (placemark in listOf(billboardedLabel, translucentLabel, onTop, translucent, optedOut)) {
+        assertTrue(assertNotNull(slot(billboardedLabel)).isVisible, "a billboarded one too, raised with its icon")
+        for (placemark in listOf(translucentLabel, onTop, translucent, optedOut)) {
             assertFalse(assertNotNull(slot(placemark)).isVisible, "drawn individually, hidden in the batch")
         }
 

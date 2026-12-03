@@ -13,12 +13,10 @@ import kotlin.jvm.JvmStatic
 import kotlin.math.abs
 
 /**
- * Draws a batch of placemark icons, leaders and label glyphs from chunked vertex buffers and a shared 16-bit index
- * buffer: one draw call per segment, a run of quads sharing a texture and depth test state within one chunk (two for
- * glyphs in the opaque pass: the glyphs, then their fills on top, so that no neighbour's outline covers a fill; the
- * soft pass draws glyphs once, so that OIT never averages a glyph's fill with its own outline). Per-icon placement is
- * computed by
- * [QuadBatchProgram]; this drawable carries the frame's camera state, the chunk buffers and the segments.
+ * Draws a batch of placemark icons, leaders and labels from chunked vertex buffers and a shared 16-bit index buffer:
+ * one draw call per segment, a run of quads sharing a texture and depth test state within one chunk. A label is a quad
+ * of its text image in a [earth.worldwind.render.LabelAtlas] page, drawn as an icon is. Per-icon placement is computed
+ * by [QuadBatchProgram]; this drawable carries the frame's camera state, the chunk buffers and the segments.
  *
  * Vertex format, [STRIDE] bytes:
  *
@@ -26,18 +24,22 @@ import kotlin.math.abs
  * |-------|-----------------|------------------------------|-------------------------------------------------------|
  * | 0-11  | vertexPoint     | 3 floats                     | point relative to the batch origin                    |
  * | 12-15 | vertexFlags     | 4 unsigned bytes             | corner (0-3, plus 4 for a leader), rotation and tilt  |
- * |       |                 |                              | relative to globe, visible                            |
+ * |       |                 |                              | relative to globe (tilt 2: a label raised by its      |
+ * |       |                 |                              | icon's offset), visible                               |
  * | 16-19 | vertexNormal    | 4 normalized bytes           | billboard normal, zero when billboarding is off;      |
- * |       |                 |                              | direction from ground to place of a leader;           |
- * |       |                 |                              | premultiplied outline color (0-127) of a glyph        |
- * | 20-27 | vertexSize      | 4 shorts                     | width, height, offset x, offset y in quarter pixels   |
- * | 28-35 | vertexAngles    | 4 normalized shorts          | rotation / pi, tilt / pi, minimum image scale / 32,   |
- * |       |                 |                              | depth bias in depth buffer steps                      |
+ * |       |                 |                              | direction from ground to place of a leader            |
+ * | 20-27 | vertexSize      | 4 shorts                     | width, height, offset x, offset y in quarter pixels;  |
+ * |       |                 |                              | a leader: width, its icon's minimum scale, and its    |
+ * |       |                 |                              | icon's threshold in meters (low and high shorts)      |
+ * | 28-35 | vertexAngles    | 4 normalized shorts          | rotation / pi, tilt / pi (a raised label: its icon's  |
+ * |       |                 |                              | offset y), minimum image scale / 32, depth bias in    |
+ * |       |                 |                              | depth buffer steps; a leader: the billboard normal    |
+ * |       |                 |                              | and its icon's offset y in quarter pixels             |
  * | 36-39 | vertexColor     | 4 normalized unsigned bytes  | premultiplied color                                   |
  * | 40-43 | vertexThreshold | 1 float                      | eye-distance scaling threshold, negative when off;    |
  * |       |                 |                              | length of a leader in meters                          |
  * | 44-47 | vertexTexCoord  | 2 normalized unsigned shorts | the corner's texture coordinate: 0 or 1 for an icon,  |
- * |       |                 |                              | its place in a glyph atlas page for a glyph           |
+ * |       |                 |                              | its place in a label atlas page for a label           |
  */
 internal class DrawableQuadBatch private constructor() : Drawable {
     var program: QuadBatchProgram? = null
@@ -76,7 +78,7 @@ internal class DrawableQuadBatch private constructor() : Drawable {
     private var segmentSize = IntArray(8)
     private var segmentDepthTest = BooleanArray(8)
     private var segmentTextures = arrayOfNulls<Texture>(8)
-    private var segmentGlyphs = BooleanArray(8)
+    private var segmentLabels = BooleanArray(8)
     private var pool: Pool<DrawableQuadBatch>? = null
 
     companion object {
@@ -126,11 +128,11 @@ internal class DrawableQuadBatch private constructor() : Drawable {
     }
 
     /**
-     * Adds a draw of [quadCount] quads from [firstQuad] within [chunk], of label glyphs with [isGlyphs]. Segments must be
+     * Adds a draw of [quadCount] quads from [firstQuad] within [chunk], of labels with [isLabels]. Segments must be
      * added in chunk order.
      */
     fun addSegment(
-        chunk: Int, firstQuad: Int, quadCount: Int, texture: Texture?, isDepthTest: Boolean, isGlyphs: Boolean
+        chunk: Int, firstQuad: Int, quadCount: Int, texture: Texture?, isDepthTest: Boolean, isLabels: Boolean
     ) {
         if (segmentCount == segmentFirst.size) {
             val capacity = segmentCount * 2
@@ -139,22 +141,22 @@ internal class DrawableQuadBatch private constructor() : Drawable {
             segmentSize = segmentSize.copyOf(capacity)
             segmentDepthTest = segmentDepthTest.copyOf(capacity)
             segmentTextures = segmentTextures.copyOf(capacity)
-            segmentGlyphs = segmentGlyphs.copyOf(capacity)
+            segmentLabels = segmentLabels.copyOf(capacity)
         }
         segmentChunk[segmentCount] = chunk
         segmentFirst[segmentCount] = firstQuad
         segmentSize[segmentCount] = quadCount
         segmentDepthTest[segmentCount] = isDepthTest
         segmentTextures[segmentCount] = texture
-        segmentGlyphs[segmentCount] = isGlyphs
+        segmentLabels[segmentCount] = isLabels
         segmentCount++
     }
 
     /** Segment [i]'s quad count. */
     internal fun segmentSize(i: Int) = segmentSize[i]
 
-    /** Whether segment [i] holds label glyphs. */
-    internal fun isGlyphSegment(i: Int) = segmentGlyphs[i]
+    /** Whether segment [i] holds labels. */
+    internal fun isLabelSegment(i: Int) = segmentLabels[i]
 
     /** Copies the frame state and chunk buffers of [source], without its segments: the same cell drawn by another pass. */
     fun copyFrame(source: DrawableQuadBatch) {
@@ -214,13 +216,12 @@ internal class DrawableQuadBatch private constructor() : Drawable {
             if (!chunkReady) continue
 
             val texture = segmentTextures[i]
-            val isGlyphs = segmentGlyphs[i]
             if (texture?.bindTexture(dc) == true) {
                 program.enableTexture(true)
                 program.loadTexCoordMatrix(texture.coordTransform)
             } else {
-                // Glyphs without their atlas page would draw as solid quads.
-                if (isGlyphs) continue
+                // Labels without their atlas page would draw as solid quads.
+                if (segmentLabels[i]) continue
                 program.enableTexture(false)
                 // prevent "RENDER WARNING: there is no texture bound to unit 0"
                 dc.defaultTexture.bindTexture(dc)
@@ -229,20 +230,9 @@ internal class DrawableQuadBatch private constructor() : Drawable {
             if (!isDepthTest) gl.disable(GL_DEPTH_TEST)
             val offset = segmentFirst[i] * INDICES_PER_QUAD * Short.SIZE_BYTES
             val count = segmentSize[i] * INDICES_PER_QUAD
-            if (isGlyphs) {
-                program.loadGlyphPass(QuadBatchProgram.GLYPH_PASS_GLYPH)
-                gl.drawElements(GL_TRIANGLES, count, GL_UNSIGNED_SHORT, offset)
-                if (!isSoftPass) {
-                    program.loadGlyphPass(QuadBatchProgram.GLYPH_PASS_FILL)
-                    gl.drawElements(GL_TRIANGLES, count, GL_UNSIGNED_SHORT, offset)
-                }
-            } else {
-                program.loadGlyphPass(QuadBatchProgram.GLYPH_PASS_NONE)
-                gl.drawElements(GL_TRIANGLES, count, GL_UNSIGNED_SHORT, offset)
-            }
+            gl.drawElements(GL_TRIANGLES, count, GL_UNSIGNED_SHORT, offset)
             if (!isDepthTest) gl.enable(GL_DEPTH_TEST)
         }
-        program.loadGlyphPass(QuadBatchProgram.GLYPH_PASS_NONE)
 
         // Restore the default WorldWind OpenGL state.
         for (i in 1..ATTRIBUTES) gl.disableVertexAttribArray(i)
