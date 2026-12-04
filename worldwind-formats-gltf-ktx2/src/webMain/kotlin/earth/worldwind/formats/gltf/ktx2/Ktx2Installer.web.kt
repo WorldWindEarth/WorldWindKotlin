@@ -72,7 +72,7 @@ internal object NativeKtx2 {
  *  require() result is the URL string; we script-inject and read the factory off the
  *  global, then hand the WASM URL to Emscripten via locateFile. */
 private fun createBasisModule(): Promise<JsAny> = js(
-    """
+    """(function() {
     var basisJsUrl = require('three/examples/jsm/libs/basis/basis_transcoder.js');
     var basisWasmUrl = require('three/examples/jsm/libs/basis/basis_transcoder.wasm');
     return new Promise(function(resolve, reject) {
@@ -101,7 +101,7 @@ private fun createBasisModule(): Promise<JsAny> = js(
         };
         document.head.appendChild(script);
     });
-    """
+    })()"""
 )
 
 /** Decode the base mip of a KTX2 container into RGBA8888. Returns
@@ -110,7 +110,7 @@ private fun createBasisModule(): Promise<JsAny> = js(
  *  stays clean. */
 @Suppress("UNUSED_PARAMETER")
 private fun decodeInJs(m: JsAny, bytes: Uint8Array): JsAny? = js(
-    """
+    """(function() {
     var ktx = null;
     try {
         ktx = new m.KTX2File(bytes);
@@ -133,7 +133,7 @@ private fun decodeInJs(m: JsAny, bytes: Uint8Array): JsAny? = js(
         if (ktx) { try { ktx.close(); } catch(_) {}; try { ktx.delete(); } catch(_) {} }
         return null;
     }
-    """
+    })()"""
 )
 
 @Suppress("UNUSED_PARAMETER")

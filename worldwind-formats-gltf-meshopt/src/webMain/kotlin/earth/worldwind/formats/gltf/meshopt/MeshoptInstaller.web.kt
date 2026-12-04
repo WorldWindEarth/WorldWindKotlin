@@ -55,7 +55,7 @@ private fun meshoptReadyPromise(): Promise<JsAny> = js("require('meshoptimizer')
 
 @Suppress("UNUSED_PARAMETER")
 private fun decodeInJs(src: Uint8Array, count: Int, byteStride: Int, mode: Int, filter: Int): Int8Array? = js(
-    """
+    """(function() {
     var d = require('meshoptimizer').MeshoptDecoder;
     var size = count * byteStride;
     var dst = new Uint8Array(size);
@@ -74,7 +74,7 @@ private fun decodeInJs(src: Uint8Array, count: Int, byteStride: Int, mode: Int, 
         return null;
     }
     return new Int8Array(dst.buffer);
-    """
+    })()"""
 )
 
 private fun ByteArray.toUint8Array(): Uint8Array {

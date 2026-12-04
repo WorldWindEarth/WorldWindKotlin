@@ -1,6 +1,7 @@
 package earth.worldwind.layer
 
 import earth.worldwind.assets.MR as AssetsMR
+import earth.worldwind.assets.worldwind_worldtopobathy2004053
 import earth.worldwind.geom.Sector
 import earth.worldwind.render.image.ImageConfig
 import earth.worldwind.render.image.ImageOptions

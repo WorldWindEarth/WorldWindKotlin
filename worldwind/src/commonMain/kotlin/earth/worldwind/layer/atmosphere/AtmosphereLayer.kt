@@ -1,6 +1,7 @@
 package earth.worldwind.layer.atmosphere
 
 import earth.worldwind.assets.MR as AssetsMR
+import earth.worldwind.assets.black_marble_2016
 import earth.worldwind.geom.Sector
 import earth.worldwind.geom.Vec3
 import earth.worldwind.layer.AbstractLayer

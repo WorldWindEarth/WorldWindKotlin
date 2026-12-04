@@ -1,6 +1,7 @@
 package earth.worldwind.formats.kml
 
 import earth.worldwind.MR
+import earth.worldwind.kml_placemark
 import earth.worldwind.formats.*
 import earth.worldwind.formats.kml.KmlLayerFactory.KML_DEFAULT_IMAGE_SOURCE_KEY
 import earth.worldwind.formats.kml.models.*

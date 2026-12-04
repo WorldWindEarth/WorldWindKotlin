@@ -1,6 +1,7 @@
 package earth.worldwind.globe.geoid
 
 import earth.worldwind.assets.MR as AssetsMR
+import earth.worldwind.assets.EGM96_dat
 import earth.worldwind.geom.Angle
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test

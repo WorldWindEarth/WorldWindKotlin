@@ -92,7 +92,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-14         # arm64
+          - os: macos-15         # arm64
             classifier: macos-aarch64
           - os: ubuntu-22.04
             classifier: linux-x86_64
@@ -174,7 +174,7 @@ jobs:
   publish:
     needs: [check-version, build-jvm-native, build-android-native]
     if: needs.check-version.outputs.should_publish == 'true'
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4

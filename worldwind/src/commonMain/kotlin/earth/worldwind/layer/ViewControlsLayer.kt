@@ -1,6 +1,17 @@
 package earth.worldwind.layer
 
 import earth.worldwind.MR
+import earth.worldwind.view_elevation_down
+import earth.worldwind.view_elevation_up
+import earth.worldwind.view_fov_narrow
+import earth.worldwind.view_fov_wide
+import earth.worldwind.view_heading_left
+import earth.worldwind.view_heading_right
+import earth.worldwind.view_pan
+import earth.worldwind.view_pitch_down
+import earth.worldwind.view_pitch_up
+import earth.worldwind.view_zoom_in
+import earth.worldwind.view_zoom_out
 import earth.worldwind.WorldWind
 import earth.worldwind.geom.Angle.Companion.degrees
 import earth.worldwind.geom.LookAt

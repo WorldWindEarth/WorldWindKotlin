@@ -1,6 +1,7 @@
 package earth.worldwind.layer
 
 import earth.worldwind.MR
+import earth.worldwind.compass_notched
 import earth.worldwind.geom.Offset
 import earth.worldwind.geom.OffsetMode
 import earth.worldwind.render.RenderContext
