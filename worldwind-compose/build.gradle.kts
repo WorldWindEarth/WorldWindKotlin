@@ -43,7 +43,11 @@ kotlin {
     iosSimulatorArm64()
     android {
         namespace = "earth.worldwind.compose"
-        compileSdk = providers.gradleProperty("worldwind.targetSdk").get().toInt()
+        compileSdk {
+            version = release(providers.gradleProperty("worldwind.targetSdk").get().toInt()) {
+                minorApiLevel = providers.gradleProperty("worldwind.compileSdkMinor").get().toInt()
+            }
+        }
         minSdk = providers.gradleProperty("worldwind.minSdk").get().toInt()
 
         compilerOptions {
@@ -175,3 +179,6 @@ tasks.withType<AbstractPublishToMaven>().configureEach {
     val signingTasks = tasks.withType<Sign>()
     mustRunAfter(signingTasks)
 }
+
+// No UI tests here, so Compose 1.13's wasm UI-test setup check (wants an executable binary) does not apply.
+tasks.matching { it.name == "checkComposeUiTestConfigurationForWasmJs" }.configureEach { enabled = false }

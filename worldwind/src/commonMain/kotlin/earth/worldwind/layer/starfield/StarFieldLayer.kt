@@ -3,6 +3,8 @@ package earth.worldwind.layer.starfield
 import dev.icerock.moko.resources.FileResource
 import earth.worldwind.MR
 import earth.worldwind.assets.MR as AssetsMR
+import earth.worldwind.assets.stars_json
+import earth.worldwind.sun_texture
 import earth.worldwind.WorldWind
 import earth.worldwind.draw.DrawableStarField
 import earth.worldwind.geom.Matrix4

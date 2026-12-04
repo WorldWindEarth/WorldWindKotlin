@@ -7,6 +7,7 @@ import com.j256.ormlite.misc.TransactionManager
 import com.j256.ormlite.table.DatabaseTableConfig
 import com.j256.ormlite.table.TableUtils
 import earth.worldwind.MR
+import earth.worldwind.kml_placemark
 import earth.worldwind.geom.*
 import earth.worldwind.geom.Angle.Companion.degrees
 import earth.worldwind.geom.Angle.Companion.radians

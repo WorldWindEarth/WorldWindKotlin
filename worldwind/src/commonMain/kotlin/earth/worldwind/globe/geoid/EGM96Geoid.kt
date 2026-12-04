@@ -2,6 +2,7 @@ package earth.worldwind.globe.geoid
 
 import dev.icerock.moko.resources.AssetResource
 import earth.worldwind.assets.MR as AssetsMR
+import earth.worldwind.assets.EGM96_dat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.DelicateCoroutinesApi
 import kotlinx.coroutines.GlobalScope

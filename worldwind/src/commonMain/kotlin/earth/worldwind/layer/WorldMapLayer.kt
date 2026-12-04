@@ -1,6 +1,7 @@
 package earth.worldwind.layer
 
 import earth.worldwind.assets.MR as AssetsMR
+import earth.worldwind.assets.worldwind_worldtopobathy2004053
 import earth.worldwind.WorldWind
 import earth.worldwind.draw.DrawableScreenTexture
 import earth.worldwind.geom.Location

@@ -75,14 +75,14 @@ internal object NativeDraco {
  *  of guessing the page root. Consumer-side webpack config is required — see
  *  worldwind-formats-gltf-draco/README.md. */
 private fun createDecoderModule(): Promise<JsAny> = js(
-    """
+    """(function() {
     var wasmUrl = require('draco3d/draco_decoder.wasm');
     return require('draco3d').createDecoderModule({
         locateFile: function(name) {
             return name.endsWith('.wasm') ? wasmUrl : name;
         }
     });
-    """
+    })()"""
 )
 
 /**
@@ -93,7 +93,7 @@ private fun createDecoderModule(): Promise<JsAny> = js(
  */
 @Suppress("UNUSED_PARAMETER")
 private fun decodeInJs(m: JsAny, bytes: Uint8Array, colorsUniqueId: Int): JsAny? = js(
-    """
+    """(function() {
     var buffer = new m.DecoderBuffer();
     buffer.Init(bytes, bytes.byteLength);
     var decoder = new m.Decoder();
@@ -168,7 +168,7 @@ private fun decodeInJs(m: JsAny, bytes: Uint8Array, colorsUniqueId: Int): JsAny?
     }
     m.destroy(buffer); m.destroy(decoder); m.destroy(mesh);
     return { positions: positions, texCoords: texCoords, colors: colors, indices: indices };
-    """
+    })()"""
 )
 
 /** Per-field reader for the JS object returned by [decodeInJs]. */

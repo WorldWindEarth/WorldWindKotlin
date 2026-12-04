@@ -9,7 +9,11 @@ val minSdkVersion = providers.gradleProperty("worldwind.minSdk").get().toInt()
 
 android {
     namespace = "${project.group}.compose.samples.app"
-    compileSdk = targetSdkVersion
+    compileSdk {
+        version = release(targetSdkVersion) {
+            minorApiLevel = providers.gradleProperty("worldwind.compileSdkMinor").get().toInt()
+        }
+    }
 
     defaultConfig {
         applicationId = "${project.group}.compose.samples"

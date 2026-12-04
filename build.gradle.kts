@@ -1,11 +1,11 @@
 plugins {
-    val kotlinVersion = "2.4.10"
+    val kotlinVersion = "2.5.0"
     kotlin("multiplatform") version kotlinVersion apply false
     kotlin("plugin.serialization") version kotlinVersion apply false
     kotlin("plugin.compose") version kotlinVersion apply false
     id("com.android.application") apply false
-    id("org.jetbrains.compose") version "1.11.1" apply false
-    id("org.jetbrains.dokka") version "2.2.0" apply false
+    id("org.jetbrains.compose") version "1.13.0" apply false
+    id("org.jetbrains.dokka") version "2.3.0" apply false
     id("io.github.gradle-nexus.publish-plugin") version "2.0.0"
 }
 

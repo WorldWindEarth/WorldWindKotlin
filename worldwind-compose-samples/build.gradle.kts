@@ -64,7 +64,11 @@ kotlin {
     @Suppress("UnstableApiUsage")
     android {
         namespace = "earth.worldwind.compose.samples"
-        compileSdk = providers.gradleProperty("worldwind.targetSdk").get().toInt()
+        compileSdk {
+            version = release(providers.gradleProperty("worldwind.targetSdk").get().toInt()) {
+                minorApiLevel = providers.gradleProperty("worldwind.compileSdkMinor").get().toInt()
+            }
+        }
         minSdk = providers.gradleProperty("worldwind.minSdk").get().toInt()
 
         compilerOptions {

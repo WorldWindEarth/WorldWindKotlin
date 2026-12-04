@@ -27,7 +27,7 @@ repositories {
 }
 
 dependencies {
-    implementation 'earth.worldwind:worldwind:2.1.1'
+    implementation 'earth.worldwind:worldwind:2.2.0'
 }
 ```
 
@@ -49,7 +49,7 @@ The one thing worth knowing is that this artifact carries its own version, which
 engine version. Pin it explicitly only if you need a specific asset revision:
 
 ```groovy
-implementation 'earth.worldwind:worldwind-assets:1.0.0'
+implementation 'earth.worldwind:worldwind-assets:1.1.0'
 ```
 
 To use your own imagery instead, pass it to the layer that consumes it, as always:
