@@ -7,7 +7,9 @@ import earth.worldwind.geom.Angle.Companion.ZERO
 import earth.worldwind.globe.Globe
 import earth.worldwind.render.AbstractRenderable
 import earth.worldwind.render.Color
+import earth.worldwind.render.LabelAtlas
 import earth.worldwind.render.RenderContext
+import earth.worldwind.render.batch.quad.QuadBatch
 import earth.worldwind.render.program.BasicShaderProgram
 import kotlin.jvm.JvmOverloads
 import kotlin.math.abs
@@ -100,6 +102,13 @@ open class Label @JvmOverloads constructor(
      * Reuses window-independent conversion terms of [position] across frames.
      */
     protected val pointMemo = PointMemo()
+    /** The text image a [QuadBatch] last drew, which sizes the label for picking; null if never batched. */
+    internal var batchedImage: LabelAtlas.Entry? = null
+    /**
+     * This label's place in the draw order of the [QuadBatch] quads, fixed the first time it is batched, so that
+     * overlapping quads keep their stacking from frame to frame, in every cell and in every window. -1 until then.
+     */
+    internal var batchOrder = -1L
 
     companion object {
         /**
@@ -110,6 +119,25 @@ open class Label @JvmOverloads constructor(
 
         /** Default [offScreenCullMargin], in dp. */
         const val DEFAULT_OFF_SCREEN_CULL_MARGIN = 512.0
+
+        /**
+         * Whether text drawn individually with [attributes] in a layer of [opacity] goes to the order-independent
+         * transparency pass: only when the text itself is translucent. Opaque text with a translucent outline stays in
+         * the sorted queue, where its core writes depth and hides what is behind it; in the pass, the core would be
+         * averaged with the translucent shapes behind it. Its soft outline then shows no tint of those shapes.
+         */
+        internal fun isOitText(attributes: TextAttributes, opacity: Float) = attributes.textColor.alpha * opacity < 1f
+
+        /**
+         * The [QuadBatch] run mode of a label drawn with [attributes], by the rule of icons: opaque text drawn with the
+         * depth test ([QuadBatch.MODE_OPAQUE]); translucent text ([isOitText]) or text drawn without the depth test
+         * blends in the order-independent transparency pass, which batching frames always have.
+         */
+        internal fun batchMode(rc: RenderContext, attributes: TextAttributes) = when {
+            !attributes.isDepthTest -> QuadBatch.MODE_NO_DEPTH_TEST
+            isOitText(attributes, rc.currentLayer.opacity) -> QuadBatch.MODE_TRANSLUCENT
+            else -> QuadBatch.MODE_OPAQUE
+        }
 
         /**
          * The label's properties associated with the current render pass.
@@ -126,15 +154,86 @@ open class Label @JvmOverloads constructor(
     override fun moveTo(globe: Globe, position: Position) { this.position.copy(position) }
 
     override fun doRender(rc: RenderContext) {
-        if (text?.isEmpty() != false) return  // no text to render
+        if (!prepareFrame(rc)) return
+
+        // Skip labels far off screen
+        if (!projectPlacePoint(rc) || !rc.isPickMode && rc.isOutsideViewport(renderData.screenPlacePoint, offScreenCullMargin)) return
+
+        // Select the currently active attributes. Don't render anything if the attributes are unspecified.
+        determineActiveAttributes(rc)
+        drawIndividually(rc)
+    }
+
+    /**
+     * Renders this label through [batch] when it can be drawn batched this frame (see [canDrawBatched]), or
+     * individually otherwise. Shares the point and visibility steps with [doRender]; the batch keeps the point and the
+     * label's quad across frames.
+     */
+    internal fun renderBatched(rc: RenderContext, batch: QuadBatch) {
+        if (text?.isEmpty() != false || rc.globe.projectionLimits?.contains(position) == false) return batch.hide(this)
+        batch.resolvePlacePoint(rc, this, renderData.placePoint)
+        if (!isVisibleThisFrame(rc)) return batch.hide(this)
+        determineActiveAttributes(rc)
+        if (canDrawBatched(rc) && drawBatched(rc, batch)) return
+        batch.hide(this)
+        batch.markDrawnIndividually(offScreenCullMargin * rc.densityFactor)
+        // Batched labels are culled per cell and clipped on the GPU; only this path culls each one off screen.
+        if (projectPlacePoint(rc) && !rc.isOutsideViewport(renderData.screenPlacePoint, offScreenCullMargin)) {
+            drawIndividually(rc)
+        }
+    }
+
+    /**
+     * Whether this label can be drawn by a [QuadBatch], from the window's label atlas: one not drawn on top of
+     * everything and with the default [depthOffset]. Anything else takes the individual path. Subclasses that change
+     * how the label is drawn should return false.
+     */
+    protected open fun canDrawBatched(rc: RenderContext) = !isAlwaysOnTop && depthOffset == DEFAULT_DEPTH_OFFSET
+
+    /**
+     * Shows this frame's text in [batch]: false when the batch cannot draw it, and the label must be drawn
+     * individually: its text image finds no room in the window's label atlas. A text not rendered yet, which
+     * happens once its point is in the frustum, is hidden meanwhile.
+     */
+    private fun drawBatched(rc: RenderContext, batch: QuadBatch): Boolean {
+        val attributes = activeAttributes
+        val mode = batchMode(rc, attributes)
+        val text = text ?: return false
+        val image = rc.labelAtlas.image(rc, text, attributes, rc.frustum.containsPoint(renderData.placePoint))
+            ?: return false
+        if (image === LabelAtlas.PENDING) {
+            batch.hide(this)
+            return true
+        }
+        batch.updateLabel(rc, this, attributes, image, mode)
+        return true
+    }
+
+    /**
+     * Computes the label's Cartesian model point; on a 2D globe it lies on the ground whatever the [altitudeMode].
+     */
+    internal fun computePlacePoint(rc: RenderContext, result: Vec3) {
+        val effectiveAltitudeMode = if (rc.globe.is2D) AltitudeMode.CLAMP_TO_GROUND else altitudeMode
+        pointMemo.geographicToCartesian(rc, position, effectiveAltitudeMode, result)
+    }
+
+    /**
+     * Computes the place point and camera distance and checks whether the label shows this frame: false without text,
+     * outside the projection limits, beyond the [visibilityThreshold] or refused by [isVisible].
+     */
+    private fun prepareFrame(rc: RenderContext): Boolean {
+        if (text?.isEmpty() != false) return false  // no text to render
 
         // Filter out renderable outside projection limits.
-        if (rc.globe.projectionLimits?.contains(position) == false) return
+        if (rc.globe.projectionLimits?.contains(position) == false) return false
 
         // Compute the label's Cartesian model point.
-        val effectiveAltitudeMode = if (rc.globe.is2D) AltitudeMode.CLAMP_TO_GROUND else altitudeMode
-        pointMemo.geographicToCartesian(rc, position, effectiveAltitudeMode, renderData.placePoint)
+        computePlacePoint(rc, renderData.placePoint)
+        return isVisibleThisFrame(rc)
+    }
 
+    /** Computes the camera distance and checks the [visibilityThreshold] and [isVisible]. */
+    private fun isVisibleThisFrame(rc: RenderContext): Boolean {
         // Compute the square camera distance to the place point, the value which is used for ordering
         // the label drawable and determining the amount of depth offset to apply
         renderData.cameraDistanceSq = if (isAlwaysOnTop) 0.0
@@ -142,27 +241,30 @@ open class Label @JvmOverloads constructor(
         else rc.cameraPoint.distanceToSquared(renderData.placePoint)
 
         // Do not draw labels after the specified threshold
-        if (visibilityThreshold > 0.0 && renderData.cameraDistanceSq > visibilityThreshold * visibilityThreshold) return
+        if (visibilityThreshold > 0.0 && renderData.cameraDistanceSq > visibilityThreshold * visibilityThreshold) return false
 
         // Do not draw label if it does not pass external visibility check
-        if (isVisible?.invoke(this, rc, sqrt(renderData.cameraDistanceSq)) == false) return
+        return isVisible?.invoke(this, rc, sqrt(renderData.cameraDistanceSq)) != false
+    }
 
-        // Compute a screen depth offset appropriate for the current viewing parameters. The configurable per-label
-        // depthOffset is applied only while the label is within the horizon distance; beyond it no offset is used.
+    /**
+     * Projects the place point to screen coordinates with a screen depth offset appropriate for the current viewing
+     * parameters: false when the near or the far plane clips it.
+     */
+    private fun projectPlacePoint(rc: RenderContext): Boolean {
+        // The configurable per-label depthOffset is applied only while the label is within the horizon distance;
+        // beyond it no offset is used.
         val absTilt = abs(rc.camera.tilt.inDegrees)
         val screenDepthOffset = if (renderData.cameraDistanceSq < rc.horizonDistance * rc.horizonDistance && absTilt <= 90)
             (1 - absTilt / 90) * depthOffset else 0.0
 
         // Project the label's model point to screen coordinates, using the screen depth offset to push the screen
         // point's z component closer to the eye point.
-        if (!rc.projectWithDepth(renderData.placePoint, screenDepthOffset, renderData.screenPlacePoint)) return  // clipped by the near plane or the far plane
+        return rc.projectWithDepth(renderData.placePoint, screenDepthOffset, renderData.screenPlacePoint)
+    }
 
-        // Skip labels far off screen
-        if (!rc.isPickMode && rc.isOutsideViewport(renderData.screenPlacePoint, offScreenCullMargin)) return
-
-        // Select the currently active attributes. Don't render anything if the attributes are unspecified.
-        determineActiveAttributes(rc)
-
+    /** Offers this label's drawable, picked under its own picked object ID when picking. */
+    private fun drawIndividually(rc: RenderContext) {
         // Keep track of the drawable count to determine whether this label has enqueued drawables.
         val drawableCount = rc.drawableCount
         if (rc.isPickMode) {
@@ -186,16 +288,57 @@ open class Label @JvmOverloads constructor(
 
     protected open fun makeDrawable(rc: RenderContext) {
         // Render the label's texture when the label's position is in the frustum. If the label's position is outside
-        // the frustum we don't do anything. This ensures that label textures are rendered only as necessary.
-        val texture = rc.getText(text, activeAttributes, rc.frustum.containsPoint(renderData.placePoint)) ?: return
+        // the frustum we don't do anything. This ensures that label textures are rendered only as necessary. A label
+        // drawn batched has no texture until picked: render it when its layout reaches into the pick frustum.
+        val render = rc.frustum.containsPoint(renderData.placePoint) || rc.isPickMode &&
+                batchedImage?.let { isTextInView(rc, it.width.toDouble(), it.height.toDouble()) } == true
+        val texture = rc.getText(text, activeAttributes, render) ?: return
+        if (!isTextInView(rc, texture.width.toDouble(), texture.height.toDouble())) return  // outside the viewport
 
+        // Obtain a pooled drawable and configure it to draw the label's text.
+        val pool = rc.getDrawablePool(DrawableScreenTexture.KEY)
+        val drawable = DrawableScreenTexture.obtain(pool)
+
+        // Use the basic GLSL program to draw the text.
+        drawable.program = rc.getShaderProgram { BasicShaderProgram() }
+
+        // Use the text's unit square transform matrix.
+        drawable.unitSquareTransform.copy(renderData.unitSquareTransform)
+
+        // Configure the drawable according to the active attributes. Use a color appropriate for the pick mode. When
+        // picking use a unique color associated with the picked object ID. Use the texture associated with the active
+        // attributes' text image and its associated tex coord transform. The text texture includes the appropriate
+        // color for drawing, specifying white for normal drawing ensures the color multiplication in the shader results
+        // in the texture's color.
+        if (rc.isPickMode) drawable.color.copy(renderData.pickColor)
+        else drawable.color.set(1f, 1f, 1f, 1f)
+        drawable.opacity = if (rc.isPickMode) 1f else rc.currentLayer.opacity
+        drawable.texture = texture
+        drawable.enableDepthTest = activeAttributes.isDepthTest
+        drawable.enableDepthWrite = true
+
+        // Enqueue a drawable for processing on the OpenGL thread. Opaque text writes depth in the sorted queue, so
+        // translucent shapes behind it are hidden and ones in front tint it. Translucent text goes to the
+        // order-independent transparency pass when it is active: drawn in the queue, it would be blended before the
+        // pass and its depth would cut the translucent shapes behind it out of its glyphs. The texture holds the fill
+        // and outline already blended, so the pass sees one fragment per pixel. Opaque text with a translucent outline
+        // stays in the queue (see isOitText). Text drawn on top of everything keeps its place after the pass.
+        if (isAlwaysOnTop || !isOitText(activeAttributes, rc.currentLayer.opacity) ||
+            !rc.offerTranslucentDrawable(drawable, renderData.cameraDistanceSq)) {
+            rc.offerShapeDrawable(drawable, renderData.cameraDistanceSq)
+        }
+    }
+
+    /**
+     * Places a text image of [w] by [h] pixels in [RenderData.unitSquareTransform], as the label draws it: whether it
+     * shows in the viewport.
+     */
+    private fun isTextInView(rc: RenderContext, w: Double, h: Double): Boolean {
         // Initialize the unit square transform to the identity matrix.
         renderData.unitSquareTransform.setToIdentity()
 
         // Apply the label's translation according to its text size and text offset. The text offset is defined with its
         // origin at the text's bottom-left corner and axes that extend up and to the right from the origin point.
-        val w = texture.width.toDouble()
-        val h = texture.height.toDouble()
         val s = activeAttributes.scale
         activeAttributes.textOffset.offsetForSize(w, h, renderData.offset)
         renderData.unitSquareTransform.setTranslation(
@@ -221,32 +364,7 @@ open class Label @JvmOverloads constructor(
         // Apply the label's translation and scale according to its text size.
         renderData.unitSquareTransform.multiplyByScale(w * s, h * s, 1.0)
         renderData.unitSquareTransform.boundingRectForUnitSquare(renderData.screenBounds)
-        if (!rc.frustum.intersectsViewport(renderData.screenBounds)) return  // the text is outside the viewport
-
-        // Obtain a pooled drawable and configure it to draw the label's text.
-        val pool = rc.getDrawablePool(DrawableScreenTexture.KEY)
-        val drawable = DrawableScreenTexture.obtain(pool)
-
-        // Use the basic GLSL program to draw the text.
-        drawable.program = rc.getShaderProgram { BasicShaderProgram() }
-
-        // Use the text's unit square transform matrix.
-        drawable.unitSquareTransform.copy(renderData.unitSquareTransform)
-
-        // Configure the drawable according to the active attributes. Use a color appropriate for the pick mode. When
-        // picking use a unique color associated with the picked object ID. Use the texture associated with the active
-        // attributes' text image and its associated tex coord transform. The text texture includes the appropriate
-        // color for drawing, specifying white for normal drawing ensures the color multiplication in the shader results
-        // in the texture's color.
-        if (rc.isPickMode) drawable.color.copy(renderData.pickColor)
-        else drawable.color.set(1f, 1f, 1f, 1f)
-        drawable.opacity = if (rc.isPickMode) 1f else rc.currentLayer.opacity
-        drawable.texture = texture
-        drawable.enableDepthTest = activeAttributes.isDepthTest
-        drawable.enableDepthWrite = true
-
-        // Enqueue a drawable for processing on the OpenGL thread.
-        rc.offerShapeDrawable(drawable, renderData.cameraDistanceSq)
+        return rc.frustum.intersectsViewport(renderData.screenBounds)
     }
 
     /**

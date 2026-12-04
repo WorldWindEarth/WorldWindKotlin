@@ -47,7 +47,7 @@ open class DrawableLines protected constructor(): Drawable {
      * @param dc The current draw context.
      */
     override fun draw(dc: DrawContext) {
-        val program = program ?: return // program unspecified
+        val program = dc.programFor(program ?: return) // program unspecified
         if (!program.useProgram(dc)) return // program failed to build
         if (!dc.rectangleElementsBuffer.bindBuffer(dc)) return // element buffer failed to bind
         val offset = dc.bindBufferPool(vertexPoints)
