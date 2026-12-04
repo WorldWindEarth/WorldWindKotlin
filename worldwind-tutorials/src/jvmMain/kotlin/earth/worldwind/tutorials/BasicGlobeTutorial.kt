@@ -149,7 +149,7 @@ fun main() {
                 // Sightlines
                 "Real-time sightline" to SightlineTutorial(engine),
                 "Viewshed sightline" to ViewshedSightlineTutorial(engine),
-                "Sensor frames: 100 drones" to SensorFootprintTutorial(
+                "Sensor frames" to SensorFootprintTutorial(
                     engine, droneCount = System.getenv("WORLDWIND_SENSOR_DRONES")?.toIntOrNull() ?: 100,
                 ),
                 // Surface & media overlays
