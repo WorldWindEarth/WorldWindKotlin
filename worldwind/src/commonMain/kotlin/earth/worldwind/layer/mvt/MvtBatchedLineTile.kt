@@ -55,14 +55,6 @@ class MvtBatchedLineTile(
     displayName: String? = null,
 ) : AbstractRenderable(displayName) {
 
-    /**
-     * Per-frame multiplier applied to every line's width at draw time. Lets
-     * [MvtVectorLayer] smoothly scale line widths between tile-zoom boundaries (a tile
-     * baked at z=12 looks 1× thick at camera zoom 12, ~2× thick at camera zoom 13). The
-     * layer writes this each frame before calling [doRender]; default 1.0 = no scale.
-     */
-    var widthScale: Float = 1f
-
     /** One polyline feature pre-resolved into flat `[lon°, lat°, …]` degree coords, attributes, and
      *  z-order; [MvtVectorLayer] builds these off-thread during the tile fetch. */
     data class BatchLineFeature(
@@ -181,11 +173,8 @@ class MvtBatchedLineTile(
                     )
                     drawState.color.copy(scratchPickColor)
                     drawState.opacity = 1f
-                    // Pick draws ignore widthScale — we want hit area = actual rendered area, so
-                    // applying the same width as the visible drawable would be ideal. But adding
-                    // a +0.5 fattening pixel here keeps tiny lines pickable without making the
-                    // visible result inconsistent.
-                    drawState.lineWidth = feature.attributes.outlineWidth * widthScale + 0.5f
+                    // Same width as the visible line, plus the same +0.5 px, so the hit area matches what's drawn.
+                    drawState.lineWidth = feature.attributes.outlineWidth + 0.5f
                     drawState.drawElements(
                         GL_TRIANGLE_STRIP, count, GL_UNSIGNED_INT, offset * Int.SIZE_BYTES,
                     )
@@ -280,7 +269,7 @@ class MvtBatchedLineTile(
             drawState.opacity = range.opacity * rc.currentLayer.opacity
             // +0.5 px corrects the offscreen-texture pass that makes surface lines look
             // thinner when sampled back; matches Path's surface branch.
-            drawState.lineWidth = range.lineWidth * widthScale + 0.5f
+            drawState.lineWidth = range.lineWidth + 0.5f
             // Set the per-range outline texture (Mapbox `line-dasharray`) before each draw —
             // DrawShapeState.drawElements captures drawState.texture into the prim, so the
             // next range's null/non-null texture overrides it independently.
