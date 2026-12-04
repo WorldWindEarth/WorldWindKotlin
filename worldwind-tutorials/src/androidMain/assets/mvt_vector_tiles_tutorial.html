@@ -19,7 +19,7 @@
     polygons (one VBO+EBO per tile) and batched lines.
 </p>
 <p>
-    Tile zoom auto-tracks camera altitude (<code>selectTileZoom</code>) and z-order between
+    Tiles are picked by screen-space error as the camera moves, and z-order between
     features is honoured via <code>MvtStyle.zOrderFor</code> — water under landuse under
     buildings under roads, etc. Drop in your own <code>MvtStyle</code> to customise colours
     and z-order.

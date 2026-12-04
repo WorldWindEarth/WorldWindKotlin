@@ -42,14 +42,9 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
-import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.concurrent.Volatile
-import kotlin.math.exp
-import kotlin.math.ln
 import kotlin.math.log10
-import kotlin.math.log2
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
@@ -62,7 +57,7 @@ import kotlin.math.sqrt
  * Tile management — Web-Mercator screen-space-error quadtree selection, the no-overlap cut with
  * ancestor/descendant fallback, LRU + backoff + revalidation — is owned by [MercatorTiledVectorLayer]
  * / [earth.worldwind.layer.TiledVectorLayer]. This class supplies only the MVT specifics: tile
- * decode + [toRenderables], zoom-interpolated line widths, and the cross-tile label collision pass.
+ * decode + [toRenderables] and the cross-tile label collision pass.
  *
  * ```
  * val mvt = MvtVectorLayer(
@@ -191,12 +186,7 @@ open class MvtVectorLayer(
     }
 
     override fun renderTileContent(rc: RenderContext, content: List<Renderable>) {
-        val scale = cameraZoomScale()
         for (r in content) {
-            // Push the per-frame camera-zoom interpolation factor into batched line tiles so their
-            // lineWidth scales smoothly between baked tile zooms. Defer label groups to [endFrame]'s
-            // cross-tile collision pass; everything else renders now.
-            if (r is MvtBatchedLineTile) r.widthScale = scale
             // Defer both label kinds to [endFrame]'s cross-tile collision pass; everything else now.
             when (r) {
                 is MvtLabelGroup -> activeLabelGroups += r
@@ -231,8 +221,6 @@ open class MvtVectorLayer(
             wiredSource = src
             (src as? RevalidatingSource)?.onTileRevalidated = { z, x, y -> invalidateTile(z, x, (1 shl z) - 1 - y) }
         }
-        hysteresisTileZoom(rc) // updates activeTileZoom for cameraZoomScale (no longer drives selection)
-        lastCameraZoomReal = selectTileZoomReal(rc)
         activeLabelGroups.clear()
         activeLineLabels.clear()
     }
@@ -273,32 +261,6 @@ open class MvtVectorLayer(
         super.close()
     }
 
-    // ---- Zoom selection (drives line-width interpolation; the quadtree drives tile selection) ----
-
-    /**
-     * Pick a slippy-map zoom level for the current camera — now used only to derive the line-width
-     * interpolation factor (the quadtree selects tiles by screen-space error). Default formula:
-     * the zoom that makes one tile span ~256 screen pixels at the camera's distance to the target.
-     */
-    protected open fun selectTileZoom(rc: RenderContext): Int = selectTileZoomReal(rc).toInt()
-
-    /** Real-valued (continuous) tile zoom from the camera; [cameraZoomScale] reads it for a smooth
-     *  line-width multiplier between tile-zoom boundaries. */
-    protected fun selectTileZoomReal(rc: RenderContext): Double {
-        val target = rc.lookAtPosition
-        val distance = if (target != null) {
-            val cameraAlt = rc.camera.position.altitude
-            abs(cameraAlt - target.altitude).coerceAtLeast(1.0)
-        } else {
-            rc.camera.position.altitude.coerceAtLeast(1.0)
-        }
-        val metersPerPixel = rc.pixelSizeAtDistance(distance)
-        if (metersPerPixel <= 0.0) return minZoom.toDouble()
-        val tileMeters = TILE_PIXEL_SIZE * metersPerPixel
-        val equatorialCircumference = 2.0 * PI * rc.globe.equatorialRadius
-        return log2(equatorialCircumference / tileMeters)
-    }
-
     /** How hard to coarsen the foreshortened far band (Cesium `dynamicScreenSpaceError`): a horizon
      *  tile gets up to `(1 + farBandDetailFactor)×` the detail factor, so it carries fewer features.
      *  0 disables. */
@@ -319,64 +281,6 @@ open class MvtVectorLayer(
         val f = (rc.cameraPoint.distanceTo(farBandScratch) / rc.horizonDistance).coerceIn(0.0, 1.0)
         return detailControl * (1.0 + farBandDetailFactor * f * f)
     }
-
-    /**
-     * Hysteresis filter over [selectTileZoom]: only commits a new integer zoom after it's been
-     * observed for [zoomStableFrames] consecutive frames. Keeps the line-width scale from thrashing
-     * when the camera teeters around a zoom boundary. Returns the committed zoom (now read only via
-     * the [activeTileZoom] side effect).
-     */
-    protected open fun hysteresisTileZoom(rc: RenderContext): Int {
-        val candidate = selectTileZoom(rc)
-        val active = activeTileZoom
-        if (active == -1) {
-            activeTileZoom = candidate
-            pendingTileZoom = candidate
-            pendingFrameCount = 0
-            return candidate
-        }
-        if (candidate == active) {
-            pendingTileZoom = candidate
-            pendingFrameCount = 0
-            return active
-        }
-        if (candidate != pendingTileZoom) {
-            pendingTileZoom = candidate
-            pendingFrameCount = 1
-        } else {
-            pendingFrameCount++
-        }
-        return if (pendingFrameCount >= zoomStableFrames) {
-            activeTileZoom = candidate
-            pendingFrameCount = 0
-            candidate
-        } else active
-    }
-
-    /**
-     * Multiplier applied to surface-shape line widths each frame to compensate for the difference
-     * between the active tile zoom and the camera's current real zoom, so lines smoothly fatten as
-     * the user zooms into the same tile rather than jumping when a new-zoom tile arrives. Clamped to
-     * `2^±1`.
-     */
-    internal fun cameraZoomScale(): Float {
-        val active = activeTileZoom
-        if (active == -1) return 1f
-        val delta = (lastCameraZoomReal - active).coerceIn(-1.0, 1.0)
-        return exp(delta * LN2).toFloat()
-    }
-
-    private val LN2 = ln(2.0)
-
-    /** How many consecutive frames a different zoom must be observed before switching. */
-    var zoomStableFrames: Int = 8
-
-    // Hysteresis state — last-committed tile zoom, currently-pending zoom under observation, the
-    // consecutive-frame count of that pending zoom, and the most recent real-valued zoom.
-    private var activeTileZoom: Int = -1
-    private var pendingTileZoom: Int = -1
-    private var pendingFrameCount: Int = 0
-    private var lastCameraZoomReal: Double = 0.0
 
     // Per-frame collection of [MvtLabelGroup]s from all visible tiles — populated by
     // [renderTileContent], drained by [endFrame]'s global collision pass. A field to avoid per-frame
@@ -1094,9 +998,6 @@ open class MvtVectorLayer(
 
         /** Shared surface-bin z for all MVT draped content; per-feature z stays an intra-tile sort key so layer order places MVT against other layers. */
         const val SURFACE_Z_ORDER = 0.0
-
-        /** Standard slippy-tile pixel width — the input to camera-altitude → zoom matching. */
-        const val TILE_PIXEL_SIZE: Int = 256
 
         fun tileToSector(zoom: Int, x: Int, y: Int): Sector = SlippyTiles.tileToSector(zoom, x, y)
 
