@@ -43,6 +43,7 @@ import org.w3c.dom.url.URL
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.js.JsAny
 import kotlin.js.unsafeCast
+import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
@@ -245,7 +246,8 @@ actual open class RenderResourceCache(
                     }
                 }
             } else {
-                retrievalSucceeded(imageSource, options, image) // Consume original or processed image as retrieved
+                // Consume original or processed image as retrieved
+                retrievalSucceeded(imageSource, options, rasterizeVectorResource(imageSource, image))
                 lanes.release(lane, imageSource)
             }
             if (postprocessor != null) URL.revokeObjectURL(image.src) // Revoke URL possibly created in postprocessor
@@ -258,6 +260,23 @@ actual open class RenderResourceCache(
         lanes.reserve(lane, imageSource)
         image.crossOrigin = "anonymous"
         image.src = src
+    }
+
+    /**
+     * An SVG resource drawn at the display's pixel ratio. Android draws a vector drawable at the screen density, so a
+     * 24dp icon covers 24dp; a browser loads an SVG at its CSS size, and since the viewport counts physical pixels, the
+     * icon would cover only 24 of them, half its size on a 2x display. Other images keep their pixels, as on Android.
+     */
+    protected open fun rasterizeVectorResource(imageSource: ImageSource, image: HTMLImageElement): TexImageSource {
+        val density = window.devicePixelRatio
+        if (density == 1.0 || image.width == 0 || image.height == 0 || !imageSource.isResource
+            || !imageSource.asResource().fileName.endsWith(".svg", ignoreCase = true)) return image
+        val canvas = document.createElement("canvas") as HTMLCanvasElement
+        canvas.width = (image.width * density).roundToInt()
+        canvas.height = (image.height * density).roundToInt()
+        val ctx = canvas.getContext("2d") as CanvasRenderingContext2D
+        ctx.drawImage(image, 0.0, 0.0, canvas.width.toDouble(), canvas.height.toDouble())
+        return canvas
     }
 
     protected open fun createTexture(options: ImageOptions?, image: TexImageSource): Texture? {
