@@ -61,7 +61,7 @@ actual open class MercatorImageTile actual constructor(
                 // Setting new src will call onLoad or onError in RenderResourceCache and continue image retrieval process
                 if (it != null) resource.src = URL.createObjectURL(it)
                 // Call image.onError in RenderResourceCache to fail retrieval and mark resource as absent
-                else resource.onerror?.invoke("Error saving canvas to Blob".toJsString(), "", 0, 0, null)
+                else { val _ = resource.onerror?.invoke("Error saving canvas to Blob".toJsString(), "", 0, 0, null) }
             })
 
             resource // Do not call super.process to prevent unnecessary onLoad event processing

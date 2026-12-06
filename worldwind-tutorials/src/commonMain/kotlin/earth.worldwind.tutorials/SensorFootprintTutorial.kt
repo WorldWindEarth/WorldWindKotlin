@@ -459,7 +459,7 @@ class SensorFootprintTutorial(
         }
         if (results === appliedCorners) return
         if (appliedCorners == null) for (paths in sidePaths) for (p in paths) sidesLayer.addRenderable(p)
-        for ((k, corners) in results!!.values.withIndex()) {
+        for ((k, corners) in results.values.withIndex()) {
             val c = corners ?: continue
             // Corners: top-left, top-right, bottom-right, bottom-left. Far edge, right side, near edge, left side
             for (side in 0 until 4) {

@@ -170,7 +170,7 @@ internal object NativeDraco {
         stream.use { Files.copy(it, tmpFile, StandardCopyOption.REPLACE_EXISTING) }
         // Delete on JVM exit so the tmpdir doesn't accrete copies across runs.
         Runtime.getRuntime().addShutdownHook(Thread {
-            runCatching { Files.deleteIfExists(tmpFile); Files.deleteIfExists(tmpDir) }
+            try { Files.deleteIfExists(tmpFile); Files.deleteIfExists(tmpDir) } catch (_: Exception) {}
         })
         System.load(tmpFile.toAbsolutePath().toString())
     }

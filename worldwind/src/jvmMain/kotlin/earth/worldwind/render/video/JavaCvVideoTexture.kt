@@ -44,7 +44,7 @@ class JavaCvVideoTexture(
     override val timeMs: Long get() = positionMs
     override fun release() {
         stop()
-        runCatching { grabber.release() }
+        try { grabber.release() } catch (_: Exception) {}
     }
 
     private fun runDecodeLoop() {

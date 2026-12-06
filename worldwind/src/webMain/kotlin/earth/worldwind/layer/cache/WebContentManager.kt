@@ -186,7 +186,7 @@ class WebContentManager(
         rememberDataType(contentKey, CacheEntry.DataType.TILES)
         if (displayName != null) rememberDisplayName(contentKey, displayName)
         return IndexedDbTileStore(db(), contentKey, IMAGE_TILES_STORE, cachePolicy)
-            .also { if (!cachePolicy.isUnbounded) runCatching { it.evict() } }
+            .also { if (!cachePolicy.isUnbounded) try { it.evict() } catch (e: CancellationException) { throw e } catch (_: Exception) {} }
     }
 
     override suspend fun openVectorTileStore(
@@ -199,7 +199,7 @@ class WebContentManager(
         rememberDataType(contentKey, CacheEntry.DataType.VECTOR_TILES)
         if (displayName != null) rememberDisplayName(contentKey, displayName)
         return IndexedDbTileStore(db(), contentKey, VECTOR_TILES_STORE, cachePolicy)
-            .also { if (!cachePolicy.isUnbounded) runCatching { it.evict() } }
+            .also { if (!cachePolicy.isUnbounded) try { it.evict() } catch (e: CancellationException) { throw e } catch (_: Exception) {} }
     }
 
     override suspend fun createElevationSourceFactory(
@@ -219,7 +219,7 @@ class WebContentManager(
         if (displayName != null) rememberDisplayName(contentKey, displayName)
         rememberIsFloat(contentKey, isFloat)
         val tileStore = IndexedDbTileStore(db(), contentKey, COVERAGE_TILES_STORE, cachePolicy)
-            .also { if (!cachePolicy.isUnbounded) runCatching { it.evict() } }
+            .also { if (!cachePolicy.isUnbounded) try { it.evict() } catch (e: CancellationException) { throw e } catch (_: Exception) {} }
         val backend = IndexedDbElevationBackend(
             db = db(),
             contentKey = contentKey,
@@ -295,7 +295,7 @@ class WebContentManager(
         rememberDataType(contentKey, CacheEntry.DataType.OGC_3D_TILES)
         if (displayName != null) rememberDisplayName(contentKey, displayName)
         return IndexedDbBlobStore(db(), contentKey, BLOB_STORE_OGC3D, evictionPolicy).also {
-            if (!evictionPolicy.isUnbounded) runCatching { it.evict() }
+            if (!evictionPolicy.isUnbounded) try { it.evict() } catch (e: CancellationException) { throw e } catch (_: Exception) {}
         }
     }
 
@@ -308,7 +308,7 @@ class WebContentManager(
         rememberDataType(contentKey, CacheEntry.DataType.FEATURES)
         if (displayName != null) rememberDisplayName(contentKey, displayName)
         return IndexedDbFeatureStore(db(), contentKey, cachePolicy)
-            .also { if (!cachePolicy.isUnbounded) runCatching { it.evict() } }
+            .also { if (!cachePolicy.isUnbounded) try { it.evict() } catch (e: CancellationException) { throw e } catch (_: Exception) {} }
     }
 
     /** Throw if [contentKey] was previously opened under a different data type. Without
@@ -599,11 +599,11 @@ class WebContentManager(
         dtTx.objectStore(DATA_TYPE_STORE).delete(contentKey.toJsString())
         idbAwaitTransaction(dtTx)
         // Drop the user-visible name.
-        runCatching {
+        try {
             val nameTx = db.transaction(DISPLAY_NAME_STORE, "readwrite")
-            nameTx.objectStore(DISPLAY_NAME_STORE).delete(contentKey.toJsString())
+            val _ = nameTx.objectStore(DISPLAY_NAME_STORE).delete(contentKey.toJsString())
             idbAwaitTransaction(nameTx)
-        }
+        } catch (e: CancellationException) { throw e } catch (_: Exception) {}
     }
 
     companion object {

@@ -45,6 +45,13 @@ kotlin {
                 api(libs.moko.resources)
             }
         }
+        all {
+            languageSettings {
+                compilerOptions {
+                    freeCompilerArgs.add("-Xexpect-actual-classes")
+                }
+            }
+        }
     }
     @Suppress("UnstableApiUsage")
     android {

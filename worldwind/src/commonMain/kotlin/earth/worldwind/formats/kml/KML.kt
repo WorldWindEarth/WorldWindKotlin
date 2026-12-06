@@ -114,7 +114,8 @@ class KML {
         reader: XmlReader,
         parentId: String = ROOT,
     ) {
-        if (reader.hasNext()) reader.next() else return
+        if (!reader.hasNext()) return
+        val _ = reader.next()
 
         do {
             when (reader.eventType) {
@@ -192,7 +193,8 @@ class KML {
         }
 
         // Skip the start element
-        if (reader.hasNext()) reader.next() else return
+        if (!reader.hasNext()) return
+        val _ = reader.next()
 
         do {
             when (reader.eventType) {

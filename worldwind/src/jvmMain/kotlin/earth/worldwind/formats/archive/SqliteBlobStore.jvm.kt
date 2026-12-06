@@ -14,7 +14,7 @@ import java.sql.DriverManager
 internal actual class SqliteBlobStore actual constructor(pathName: String) {
     private val lock = Any()
     private val connection: Connection = run {
-        runCatching { Class.forName("org.sqlite.JDBC") }
+        try { Class.forName("org.sqlite.JDBC") } catch (_: Exception) {}
         DriverManager.getConnection("jdbc:sqlite:$pathName")
     }
 
@@ -42,5 +42,5 @@ internal actual class SqliteBlobStore actual constructor(pathName: String) {
         }
     }
 
-    actual fun close() { runCatching { connection.close() } }
+    actual fun close() { try { connection.close() } catch (_: Exception) {} }
 }

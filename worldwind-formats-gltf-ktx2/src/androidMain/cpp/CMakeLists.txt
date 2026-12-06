@@ -24,10 +24,10 @@ set(BUILD_SHARED_LIBS         OFF CACHE BOOL "" FORCE)
 
 # astc-encoder (a transitive dep) ships -ffp-model=precise + -ffp-contract=off; recent
 # clang (Android NDK 30 onward) flags those as a conflict, and astc-encoder builds with
-# -Werror so it'd promote to a hard error. Downgrade only this specific class so the
+# -Werror so it'd promote to a hard error. Silence only this specific class so the
 # rest of -Werror stays intact. Must be set before FetchContent materializes ktx.
-set(CMAKE_C_FLAGS   "${CMAKE_C_FLAGS} -Wno-error=overriding-option")
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wno-error=overriding-option")
+set(CMAKE_C_FLAGS   "${CMAKE_C_FLAGS} -Wno-overriding-option")
+set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wno-overriding-option")
 
 FetchContent_MakeAvailable(ktx)
 

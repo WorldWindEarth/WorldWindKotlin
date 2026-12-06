@@ -330,7 +330,7 @@ open class WorldWindow @JvmOverloads constructor(
         if (!::engine.isInitialized) return
         if (event.id == MouseEvent.MOUSE_PRESSED) controller.cancelFling()
         try {
-            selectDragDetector.onMouseEvent(event) || controller.onMouseEvent(event)
+            val _ = selectDragDetector.onMouseEvent(event) || controller.onMouseEvent(event)
         } catch (e: Exception) {
             logMessage(ERROR, "WorldWindow", "dispatchMouseEvent", "Exception while handling mouse event '$event'", e)
         }

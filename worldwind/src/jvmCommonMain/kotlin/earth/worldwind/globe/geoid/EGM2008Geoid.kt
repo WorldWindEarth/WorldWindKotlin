@@ -81,7 +81,7 @@ open class EGM2008Geoid(protected val offsetsFile: AssetResource): Geoid {
                 if (latData == null) retrievalRequired = true
             }
         }
-        if (retrievalRequired) runCatching {
+        if (retrievalRequired) try {
             val offsetFile = RandomAccessFile(offsetsFile.originalPath, "r")
             for (i in interpRowIndices.indices) {
                 if (interpRowIndices[i] < N_LATITUDE_ROWS && latDataArray[i] == null) {
@@ -96,7 +96,7 @@ open class EGM2008Geoid(protected val offsetsFile: AssetResource): Geoid {
                     latDataArray[i] = latData
                 }
             }
-        }
+        } catch (_: Exception) {}
         return latDataArray
     }
 

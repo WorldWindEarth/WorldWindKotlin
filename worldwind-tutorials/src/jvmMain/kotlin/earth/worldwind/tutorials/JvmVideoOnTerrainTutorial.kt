@@ -59,7 +59,7 @@ abstract class JvmVideoOnTerrainTutorial<T>(
 
     final override fun stop() {
         super.stop()
-        runCatching { player?.release() }
+        try { player?.release() } catch (_: Exception) {}
         inner?.stop()
         inner = null
         player = null

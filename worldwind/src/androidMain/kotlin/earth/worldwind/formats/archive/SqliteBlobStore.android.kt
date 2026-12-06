@@ -22,5 +22,5 @@ internal actual class SqliteBlobStore actual constructor(pathName: String) {
     actual fun rowCount(): Int =
         db.rawQuery("SELECT COUNT(*) FROM $MEDIA_TABLE", null).use { if (it.moveToFirst()) it.getInt(0) else 0 }
 
-    actual fun close() { runCatching { db.close() } }
+    actual fun close() { try { db.close() } catch (_: Exception) {} }
 }

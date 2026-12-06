@@ -151,8 +151,9 @@ kotlin {
         }
         jvmMain {
             dependencies {
-                implementation(libs.gluegen)
-                implementation(libs.jogl)
+                // api: the JVM WorldWindow exposes JOGL types such as GLCapabilities.
+                api(libs.gluegen)
+                api(libs.jogl)
 
                 implementation(libs.lwjgl)
                 implementation(libs.lwjgl.assimp)
@@ -268,7 +269,7 @@ tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile::class)
     }
 
 val dokkaOutputDir = layout.buildDirectory.dir("dokka")
-val deleteDokkaOutputDir by tasks.register<Delete>("deleteDokkaOutputDirectory") {
+val deleteDokkaOutputDir = tasks.register<Delete>("deleteDokkaOutputDirectory") {
     delete(dokkaOutputDir)
 }
 // Not attached to any publication — kept so the docs site can be produced on demand.

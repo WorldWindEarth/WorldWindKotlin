@@ -145,7 +145,7 @@ class VideoOnTerrainFragment : BasicGlobeFragment() {
         // MediaSurfaceTexture's Surface/SurfaceTexture are released inside its
         // deleteTexture override when the engine drops the layer/texture.
         videoTexture = null
-        runCatching { videoAssetFd?.close() }
+        try { videoAssetFd?.close() } catch (_: Exception) {}
         videoAssetFd = null
     }
 }

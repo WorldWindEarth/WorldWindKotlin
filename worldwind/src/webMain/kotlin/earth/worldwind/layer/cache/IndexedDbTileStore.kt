@@ -198,8 +198,8 @@ internal suspend fun idbAwaitTransaction(tx: IDBTransaction): Unit = suspendCanc
     // Explicit commit while tx is still "active" — Chromium's IDB engine can otherwise sit on
     // the tx indefinitely waiting for the implicit "no-pending-requests + control-returned"
     // trigger, which never fires under concurrent IDB pressure (tile reads, MVT vector-tile
-    // writes, etc.). runCatching covers the no-op browsers where the call throws InvalidStateError.
-    runCatching { tx.commit() }
+    // writes, etc.). The try covers the no-op browsers where the call throws InvalidStateError.
+    try { tx.commit() } catch (_: Exception) {}
 }
 
 /** Walk a cursor through every row, calling [onRow] per match. Suspending. */

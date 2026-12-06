@@ -61,7 +61,7 @@ internal object NativeMeshopt {
         val tmpFile = tmpDir.resolve(libFile)
         stream.use { Files.copy(it, tmpFile, StandardCopyOption.REPLACE_EXISTING) }
         Runtime.getRuntime().addShutdownHook(Thread {
-            runCatching { Files.deleteIfExists(tmpFile); Files.deleteIfExists(tmpDir) }
+            try { Files.deleteIfExists(tmpFile); Files.deleteIfExists(tmpDir) } catch (_: Exception) {}
         })
         System.load(tmpFile.toAbsolutePath().toString())
     }

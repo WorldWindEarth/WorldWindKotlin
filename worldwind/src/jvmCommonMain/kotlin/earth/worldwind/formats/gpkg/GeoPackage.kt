@@ -277,10 +277,10 @@ open class GeoPackage(val pathName: String, val isReadOnly: Boolean = true) {
         } finally {
             // trySend: a suspending `send` throws for a cancelled reader, leaking the handle until
             // the pool drains empty; it only fails once [shutdown] closed the pool — then close the straggler.
-            if (pool.trySend(handle).isFailure) runCatching {
+            if (pool.trySend(handle).isFailure) try {
                 releaseFeatureReadResources(handle)
                 handle.close()
-            }
+            } catch (_: Exception) {}
         }
     }
 

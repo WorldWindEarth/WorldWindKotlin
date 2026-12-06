@@ -30,7 +30,7 @@ class ZipFileArchive private constructor(private val zip: ZipFile) : ReadOnlyArc
         maybeGunzip(raw)
     }
 
-    override fun close() { runCatching { zip.close() } }
+    override fun close() { try { zip.close() } catch (_: Exception) {} }
 
     /** Resolve an entry, falling back to a `.gz`-suffixed name — many SLPKs store gzipped resources
      *  with the `.gz` extension baked into the entry name (e.g. `3dSceneLayer.json.gz`). The exact

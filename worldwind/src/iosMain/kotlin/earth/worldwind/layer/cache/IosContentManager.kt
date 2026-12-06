@@ -100,7 +100,7 @@ class IosContentManager(
         rememberDataType(contentKey, CacheEntry.DataType.OGC_3D_TILES)
         if (displayName != null) rememberDisplayName(contentKey, displayName)
         return FileSystemBlobStore(pathName, contentKey, evictionPolicy).also {
-            if (!evictionPolicy.isUnbounded) runCatching { it.evict() }
+            if (!evictionPolicy.isUnbounded) try { it.evict() } catch (e: CancellationException) { throw e } catch (_: Exception) {}
         }
     }
 
@@ -116,7 +116,7 @@ class IosContentManager(
         rememberDataType(contentKey, CacheEntry.DataType.TILES)
         if (displayName != null) rememberDisplayName(contentKey, displayName)
         return FileSystemTileStore(pathName, contentKey, cachePolicy)
-            .also { if (!cachePolicy.isUnbounded) runCatching { it.evict() } }
+            .also { if (!cachePolicy.isUnbounded) try { it.evict() } catch (e: CancellationException) { throw e } catch (_: Exception) {} }
     }
 
     override suspend fun openVectorTileStore(
@@ -129,7 +129,7 @@ class IosContentManager(
         rememberDataType(contentKey, CacheEntry.DataType.VECTOR_TILES)
         if (displayName != null) rememberDisplayName(contentKey, displayName)
         return FileSystemTileStore(pathName, contentKey, cachePolicy)
-            .also { if (!cachePolicy.isUnbounded) runCatching { it.evict() } }
+            .also { if (!cachePolicy.isUnbounded) try { it.evict() } catch (e: CancellationException) { throw e } catch (_: Exception) {} }
     }
 
     override suspend fun createElevationSourceFactory(
@@ -150,7 +150,7 @@ class IosContentManager(
         if (displayName != null) rememberDisplayName(contentKey, displayName)
         rememberIsFloat(contentKey, isFloat)
         val tileStore = FileSystemTileStore(pathName, contentKey, cachePolicy)
-            .also { if (!cachePolicy.isUnbounded) runCatching { it.evict() } }
+            .also { if (!cachePolicy.isUnbounded) try { it.evict() } catch (e: CancellationException) { throw e } catch (_: Exception) {} }
         val backend = FileSystemElevationBackend(
             baseDirectory = pathName,
             contentKey = contentKey,
@@ -190,7 +190,7 @@ class IosContentManager(
         rememberDataType(contentKey, CacheEntry.DataType.FEATURES)
         if (displayName != null) rememberDisplayName(contentKey, displayName)
         return FileSystemFeatureStore(pathName, contentKey, cachePolicy)
-            .also { if (!cachePolicy.isUnbounded) runCatching { it.evict() } }
+            .also { if (!cachePolicy.isUnbounded) try { it.evict() } catch (e: CancellationException) { throw e } catch (_: Exception) {} }
     }
 
     override suspend fun registerWebService(contentKey: String, info: WebServiceInfo): Unit = withContext(Dispatchers.Default) {

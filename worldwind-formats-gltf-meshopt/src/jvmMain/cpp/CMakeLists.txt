@@ -21,6 +21,8 @@ set(BUILD_SHARED_LIBS          OFF CACHE BOOL "" FORCE)
 # platforms — NDK defaults it on, host JVM toolchains (Linux GCC, macOS clang) don't.
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
+# meshoptimizer v0.21 declares an old cmake_minimum_required that CMake 4 flags as deprecated.
+set(CMAKE_POLICY_VERSION_MINIMUM 3.10)
 FetchContent_MakeAvailable(meshoptimizer)
 
 # Shared bridge source — lives in src/jvmCommonMain/cpp/, same JNI symbols as Android.

@@ -90,7 +90,7 @@ class GeoPackageTutorial(
         addedCoverages.forEach { engine.globe.elevationModel.removeCoverage(it) }
         addedCoverages.clear()
         contentManager?.let { cm ->
-            scope.launch { runCatching { cm.close() } }
+            scope.launch { try { cm.close() } catch (e: CancellationException) { throw e } catch (_: Exception) {} }
         }
         contentManager = null
     }

@@ -104,7 +104,7 @@ fun Placemark.applyFeatureStyle(
 ) {
     val p = FeatureProperties(properties)
     attributes.apply {
-        runCatching {
+        try {
             p.icon
                 ?.let(::forceHttps)
                 ?.takeIf(::isValidHttpsUrl)
@@ -118,7 +118,7 @@ fun Placemark.applyFeatureStyle(
                         )
                     }
                 }
-        }
+        } catch (_: Exception) {}
         imageScale = if (imageSource == null) {
             p.iconScale ?: DEFAULT_PLACEMARK_ICON_SIZE
         } else {

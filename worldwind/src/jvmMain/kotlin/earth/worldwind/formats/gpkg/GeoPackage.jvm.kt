@@ -35,7 +35,7 @@ actual fun openOrCreateGeoPackage(pathName: String, isReadOnly: Boolean): GeoPac
     return GeoPackageManager.open(!isReadOnly, file).also {
         // WAL so the read-handle pool's read-only connections read concurrently with the writer
         // (mirrors Android's manager.isSqliteWriteAheadLogging). Persisted in the db header on first set.
-        if (!isReadOnly) runCatching { it.database.execSQL("PRAGMA journal_mode=WAL") }
+        if (!isReadOnly) try { it.database.execSQL("PRAGMA journal_mode=WAL") } catch (_: Exception) {}
     }
 }
 

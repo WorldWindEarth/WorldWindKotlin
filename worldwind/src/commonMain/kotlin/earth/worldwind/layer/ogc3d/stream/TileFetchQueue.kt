@@ -81,14 +81,16 @@ class TileFetchQueue(
         // pending writes drop (best-effort cache, fine to lose).
         controlScope.launch {
             for (req in cacheWriteQueue) {
-                runCatching {
+                try {
                     blobStore.put(
                         uri = req.uri,
                         bytes = req.bytes,
                         contentType = req.contentType,
                         etag = req.etag,
                     )
-                }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {}
             }
         }
     }
@@ -172,7 +174,7 @@ class TileFetchQueue(
                 // responseUrl so cache hits can replay it through observeTilesetResponse
                 // and recover any session token embedded in the URL's query string.
                 if (currentUrl == url && cacheable) {
-                    runCatching {
+                    try {
                         blobStore.put(
                             uri = cacheKey,
                             bytes = body.encodeToByteArray(),
@@ -180,7 +182,9 @@ class TileFetchQueue(
                             etag = etag,
                             responseUrl = finalUrl,
                         )
-                    }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {}
                 }
                 onSuccess(finalUrl, body)
                 return@launch
@@ -316,8 +320,8 @@ class TileFetchQueue(
                 )
                 dead.coroutineContext[Job]?.cancelAndJoin() // kill all dead-session downloads
                 bypassTilesetCacheRead = true               // stop serving cached dead-session tilesets
-                runCatching { blobStore.remove(stableCacheKey(source.rootUri)) }
-                runCatching { source.authProvider.invalidateSessionState() }
+                try { blobStore.remove(stableCacheKey(source.rootUri)) } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+                try { source.authProvider.invalidateSessionState() } catch (_: Exception) {}
                 onAuthExpired?.invoke()                     // layer refreshes under the fresh session
             }
         }

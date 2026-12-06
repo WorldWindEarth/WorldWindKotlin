@@ -65,7 +65,7 @@ class JavaFxVideoTexture(
         Platform.runLater {
             snapshotTimer?.stop()
             snapshotTimer = null
-            runCatching { mediaPlayer?.let { it.stop(); it.dispose() } }
+            try { mediaPlayer?.let { it.stop(); it.dispose() } } catch (_: Exception) {}
             mediaPlayer = null
             scene = null
         }
@@ -135,10 +135,10 @@ class JavaFxVideoTexture(
          */
         fun ensureJfxStarted() {
             if (!jfxStarted.compareAndSet(false, true)) return
-            runCatching {
+            try {
                 Platform.startup { /* JFX runtime ready */ }
                 Platform.setImplicitExit(false)
-            }
+            } catch (_: Exception) {}
         }
     }
 }

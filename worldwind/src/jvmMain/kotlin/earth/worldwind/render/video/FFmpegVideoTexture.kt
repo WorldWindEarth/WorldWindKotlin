@@ -216,7 +216,7 @@ class FFmpegVideoTexture(
 
     /** Run each [actions] in sequence, swallowing any exception so one failure can't block the rest. */
     private fun closeAll(vararg actions: () -> Unit) {
-        for (a in actions) runCatching(a)
+        for (a in actions) try { a() } catch (_: Exception) {}
     }
 
     /**

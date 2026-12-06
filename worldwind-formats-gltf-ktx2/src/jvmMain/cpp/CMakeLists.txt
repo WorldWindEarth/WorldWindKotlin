@@ -28,12 +28,12 @@ set(BUILD_SHARED_LIBS         OFF CACHE BOOL "" FORCE)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 # astc-encoder ships -ffp-model=precise + -ffp-contract=off; recent clang flags those as
-# conflicting and the subproject's -Werror promotes the warning. Downgrade only this class.
+# conflicting and the subproject's -Werror promotes the warning. Silence only this class.
 # Gate on clang specifically: GCC doesn't recognize `-W[no-]error=overriding-option` and
 # errors out, which breaks CMake's FindThreads pthread detection during ktx configure.
 if (CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-    set(CMAKE_C_FLAGS   "${CMAKE_C_FLAGS} -Wno-error=overriding-option")
-    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wno-error=overriding-option")
+    set(CMAKE_C_FLAGS   "${CMAKE_C_FLAGS} -Wno-overriding-option")
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Wno-overriding-option")
 endif()
 
 FetchContent_MakeAvailable(ktx)

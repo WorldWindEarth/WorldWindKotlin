@@ -15,6 +15,8 @@ set(MESHOPT_BUILD_SHARED_LIBS  OFF CACHE BOOL "" FORCE)
 set(MESHOPT_INSTALL            OFF CACHE BOOL "" FORCE)
 set(BUILD_SHARED_LIBS          OFF CACHE BOOL "" FORCE)
 
+# meshoptimizer v0.21 declares an old cmake_minimum_required that CMake 4 flags as deprecated.
+set(CMAKE_POLICY_VERSION_MINIMUM 3.10)
 FetchContent_MakeAvailable(meshoptimizer)
 
 add_library(meshopt_bridge STATIC meshopt_bridge.cpp)

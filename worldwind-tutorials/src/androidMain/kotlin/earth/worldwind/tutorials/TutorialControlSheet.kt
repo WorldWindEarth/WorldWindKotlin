@@ -22,6 +22,7 @@ import com.google.android.material.chip.ChipGroup
 import com.google.android.material.floatingactionbutton.FloatingActionButton
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.slider.Slider
+import com.google.android.material.slider.TickVisibilityMode
 
 /**
  * Tutorial controls in a bottom sheet over the globe: a peek row that stays visible and a body
@@ -209,7 +210,7 @@ class TutorialControlSheet(private val fragment: BasicGlobeFragment, private val
             valueFrom = 0f
             valueTo = 100f
             stepSize = 1f
-            isTickVisible = false
+            tickVisibilityMode = TickVisibilityMode.TICK_VISIBILITY_HIDDEN
             value = (opacity * 100).toInt().toFloat()
             addOnChangeListener { _, value, _ ->
                 percent.text = "${value.toInt()} %"
