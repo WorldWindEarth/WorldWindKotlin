@@ -169,13 +169,13 @@ kotlin {
         jsMain {
             languageSettings.optIn("kotlin.js.ExperimentalWasmJsInterop")
             dependencies {
-                implementation(npm("meshoptimizer", "0.21.0"))
+                npm("meshoptimizer", "0.21.0")
             }
         }
         wasmJsMain {
             languageSettings.optIn("kotlin.js.ExperimentalWasmJsInterop")
             dependencies {
-                implementation(npm("meshoptimizer", "0.21.0"))
+                npm("meshoptimizer", "0.21.0")
             }
         }
         // iOS swap: -Pworldwind.meshopt.buildIosNative=true REPLACES the stub directory

@@ -210,13 +210,13 @@ kotlin {
         jsMain {
             languageSettings.optIn("kotlin.js.ExperimentalWasmJsInterop")
             dependencies {
-                implementation(npm("draco3d", "1.5.7"))
+                npm("draco3d", "1.5.7")
             }
         }
         wasmJsMain {
             languageSettings.optIn("kotlin.js.ExperimentalWasmJsInterop")
             dependencies {
-                implementation(npm("draco3d", "1.5.7"))
+                npm("draco3d", "1.5.7")
             }
         }
     }

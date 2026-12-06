@@ -129,8 +129,8 @@ kotlin {
                 // Shared by both browser targets (Ktor publishes js + wasmJs variants; the npm
                 // packages back the per-target MIL-STD-2525 @JsModule bindings).
                 implementation(libs.ktor.client.js)
-                implementation(npm("canvg", ">= 4.0.3"))
-                implementation(npm("@armyc2.c5isr.renderer/mil-sym-ts-web", libs.versions.mil.sym.ts.get()))
+                npm("canvg", ">= 4.0.3")
+                npm("@armyc2.c5isr.renderer/mil-sym-ts-web", libs.versions.mil.sym.ts.get())
             }
         }
         getByName("jvmCommonMain") {

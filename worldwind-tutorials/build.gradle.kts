@@ -156,7 +156,7 @@ kotlin {
             dependencies {
                 implementation(libs.kotlinx.browser)
                 // Sync gzip for SPZ tiles (browser has no built-in sync gunzip).
-                implementation(npm("pako", "~2.1.0"))
+                npm("pako", "~2.1.0")
             }
         }
         jsMain {

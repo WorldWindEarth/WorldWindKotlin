@@ -167,7 +167,7 @@ kotlin {
                 // THREE.js ships the canonical Google basis_transcoder JS+WASM pair at
                 // examples/jsm/libs/basis/. We only require the two transcoder files —
                 // webpack tree-shakes the rest of THREE.js out of the bundle.
-                implementation(npm("three", "0.160.0"))
+                npm("three", "0.160.0")
             }
         }
         jsMain {
