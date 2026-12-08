@@ -179,6 +179,15 @@ open class RenderContext {
      */
     var isTerrainReliefEnabled: Boolean = false
     /**
+     * `true` when the window can draw an order-independent transparency pass ([earth.worldwind.WorldWind.isOitEnabled],
+     * [GlCapabilities.isOitSupported]), pick frames included. Snapshotted alongside [hasShadowLayer].
+     */
+    var isOitAvailable: Boolean = false
+    /** `true` when translucent drawables go to this frame's order-independent transparency pass: not a pick frame. */
+    val isOitActive get() = isOitAvailable && !isPickMode
+    /** The frame's OIT pass, created by the first [offerTranslucentDrawable]. */
+    internal var oitPass: DrawableOitPass? = null
+    /**
      * Per-frame flag set by [earth.worldwind.shape.RealtimeSightline.makeDrawable]
      * when a visible sightline is enqueued. Read by `Ogc3dTilesProgram.get` (and any other
      * program that splices [earth.worldwind.layer.sightline.SightlineReceiverGlsl]) to pick
@@ -231,6 +240,12 @@ open class RenderContext {
     private val scratchVector = Vec3()
 
     val tessellator: GLUtessellator by lazy { GLU.gluNewTess() }
+    /**
+     * What the window's GL context can do, as [earth.worldwind.WorldWind.applyCapabilities] last set it on this render
+     * thread: [GlCapabilities.NONE] until the window delivers the context's capabilities. Kept across frames.
+     */
+    var capabilities = GlCapabilities.NONE
+        internal set
 
     /** Drops all shader programs, releasing each one's GL handles. Called after a GL context loss. */
     fun releaseShaderPrograms(dc: DrawContext) {
@@ -262,6 +277,8 @@ open class RenderContext {
         shadowSceneBoundsCurrent.clear()
         hasShadowLayer = false
         isTerrainReliefEnabled = false
+        isOitAvailable = false
+        oitPass = null
         hasActiveSightline = false
         hasGroundCoverageMask = false
         groundCoverageRegions.clear()
@@ -618,6 +635,24 @@ open class RenderContext {
         contributeShadowSceneBounds(drawable)
         // order by descending squared distance to the viewer
         drawableQueue?.offerDrawable(drawable, DrawableGroup.SHAPE, -cameraDistanceSq)
+    }
+
+    /**
+     * Offers a translucent drawable to the frame's order-independent transparency pass when [isOitActive], and returns
+     * true; otherwise returns false and the caller offers it as before. Drawables offered here draw in any order, with
+     * depth writes off and the OIT blend set by the pass, using the OIT variant of their program
+     * ([earth.worldwind.draw.DrawContext.programFor]). [cameraDistanceSq] is the distance the caller would offer it at
+     * otherwise: a frame whose OIT targets fail on the GL thread draws the pass's drawables directly, sorted by it.
+     */
+    fun offerTranslucentDrawable(drawable: Drawable, cameraDistanceSq: Double): Boolean {
+        if (!isOitActive) return false
+        contributeShadowSceneBounds(drawable)
+        val pass = oitPass ?: DrawableOitPass.obtain(getDrawablePool(DrawableOitPass::class)).also {
+            oitPass = it
+            drawableQueue?.offerDrawableAfterShapes(it)
+        }
+        pass.addChild(drawable, cameraDistanceSq)
+        return true
     }
 
     /**
