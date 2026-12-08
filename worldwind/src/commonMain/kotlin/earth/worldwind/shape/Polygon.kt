@@ -17,6 +17,8 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 import earth.worldwind.globe.Globe
 import earth.worldwind.render.RenderContext
+import earth.worldwind.render.batch.shape.Batch3DGeometry
+import earth.worldwind.render.batch.shape.SurfaceBatchGeometry
 import earth.worldwind.render.buffer.BufferObject
 import earth.worldwind.render.program.TriangleShaderProgram
 import earth.worldwind.shape.PathType.*
@@ -406,8 +408,8 @@ open class Polygon @JvmOverloads constructor(
                 }
             }
         } else {
-            rc.offerShapeDrawable(drawableLines, cameraDistanceSq)
-            rc.offerShapeDrawable(drawable, cameraDistanceSq)
+            offerShapeDrawable(rc, drawableLines, drawStateLines, cameraDistanceSq)
+            offerShapeDrawable(rc, drawable, drawState, cameraDistanceSq)
         }
     }
 
@@ -1328,5 +1330,58 @@ open class Polygon @JvmOverloads constructor(
             currentData.vertexArray.copyInto(newArray)
             currentData.vertexArray = newArray
         }
+    }
+
+    /** The fill drawable comes first (see [makeDrawable]), and carries the lighting flag. */
+    override fun batchLeadsLit(attributes: ShapeAttributes) = attributes.isLightingEnabled
+
+    /** A surface polygon draws its top (no sides or base) and its outline (no verticals). */
+    override fun surfaceBatchGeometry(globeState: Globe.State?, result: SurfaceBatchGeometry): Boolean {
+        val polygonData = data[globeState] ?: return false
+        if (polygonData.vertexArray.isEmpty()) return false
+        result.set(
+            polygonData.vertexOrigin, polygonData.vertexArray, polygonData.topElements,
+            polygonData.lineVertexArray, polygonData.outlineElements
+        )
+        return true
+    }
+
+    override val supportsBatch3D get() = true
+
+    override fun releaseOwnBuffers(rc: RenderContext) {
+        val cache = rc.renderResourceCache
+        for (polygonData in data.values) {
+            cache.remove(polygonData.vertexBufferKey)
+            cache.remove(polygonData.elementBufferKey)
+            cache.remove(polygonData.vertexLinesBufferKey)
+            cache.remove(polygonData.elementLinesBufferKey)
+        }
+    }
+
+    /**
+     * A 3D polygon draws its outline (and verticals when extruded) and its interior: the top, and when extruded the
+     * sides and, above the ground, the base, which faces down.
+     */
+    override fun batch3DGeometry(globeState: Globe.State?, result: Batch3DGeometry): Boolean {
+        val polygonData = data[globeState] ?: return false
+        if (polygonData.vertexArray.isEmpty()) return false
+        result.origin.copy(polygonData.vertexOrigin)
+        if (polygonData.lineVertexArray.isNotEmpty()) {
+            result.lineVertices = polygonData.lineVertexArray
+            result.outlineElements = polygonData.outlineElements
+            if (isExtrude) result.verticalElements = polygonData.verticalElements
+        }
+        result.fillVertices = polygonData.vertexArray
+        result.fillParts[0] = polygonData.topElements
+        if (isExtrude) {
+            result.fillParts[1] = polygonData.sideElements
+            if (baseAltitude != 0.0) {
+                result.fillParts[2] = polygonData.baseElements
+                result.fillReversed[2] = true
+            }
+        }
+        result.fillMode = GL_TRIANGLES
+        result.isFillCulled = isExtrude
+        return true
     }
 }

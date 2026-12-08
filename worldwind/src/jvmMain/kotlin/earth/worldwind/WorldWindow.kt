@@ -90,6 +90,14 @@ open class WorldWindow @JvmOverloads constructor(
         override fun init(drawable: GLAutoDrawable) {
             val gl = drawable.gl.gL3ES3
             if (!::engine.isInitialized) engine = WorldWind(JoglKgl(gl), renderResourceCache)
+            // The GL thread reads the context's capabilities; frames are rendered on the EDT.
+            val engine = engine
+            engine.capabilitiesListener = { capabilities ->
+                SwingUtilities.invokeLater {
+                    engine.applyCapabilities(capabilities)
+                    doRequestRedraw()
+                }
+            }
             WorldWind.addListener(this@WorldWindow)
             engine.setupDrawContext()
 
@@ -119,6 +127,10 @@ open class WorldWindow @JvmOverloads constructor(
             if (::engine.isInitialized) {
                 engine.renderResourceCache.clear()
                 engine.reset()
+                // Layers may outlive this window: let their batch indexes of it go, on the EDT, which renders frames.
+                val engine = engine
+                if (SwingUtilities.isEventDispatchThread()) engine.releaseBatches()
+                else SwingUtilities.invokeLater { engine.releaseBatches() }
             }
         }
 

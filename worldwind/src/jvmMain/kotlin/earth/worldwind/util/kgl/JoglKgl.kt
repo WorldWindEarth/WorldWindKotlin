@@ -250,6 +250,9 @@ class JoglKgl(private val gl: GL3ES3) : Kgl {
 
     override fun blendFunc(sFactor: Int, dFactor: Int) = gl.glBlendFunc(sFactor, dFactor)
 
+    override fun blendFuncSeparate(srcRgb: Int, dstRgb: Int, srcAlpha: Int, dstAlpha: Int) =
+        gl.glBlendFuncSeparate(srcRgb, dstRgb, srcAlpha, dstAlpha)
+
     override fun colorMask(r: Boolean, g: Boolean, b: Boolean, a: Boolean) = gl.glColorMask(r, g, b, a)
 
     override fun viewport(x: Int, y: Int, width: Int, height: Int) = gl.glViewport(x, y, width, height)
@@ -320,6 +323,7 @@ class JoglKgl(private val gl: GL3ES3) : Kgl {
 
     override val supportsMultisampleFBO get() = true
     override val supportsSizedTextureFormats get() = true
+    override val supportsHalfFloatColorBuffer get() = true
     override fun createRenderbuffer(): KglRenderbuffer {
         gl.glGenRenderbuffers(1, arrI, 0)
         return KglRenderbuffer(arrI[0])

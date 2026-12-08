@@ -8,9 +8,9 @@ open class DrawableQueue internal constructor(){
     protected var entries = arrayOfNulls<Entry>(size)
     val count get() = size
     /**
-     * Sorts drawables by ascending group ID, then ascending order, then by ascending ordinal.
-     * Uses a pre-computed Long sort key per entry to reduce per-comparison work to a single
-     * field access and Long comparison.
+     * Sorts drawables by ascending phase (the group, see [Entry.sortKey]), then ascending order, then by ascending
+     * ordinal. Uses a pre-computed Long sort key per entry to reduce per-comparison work to a single field access and
+     * Long comparison.
      */
     protected open val sortComparator = Comparator<Entry> { lhs, rhs ->
         lhs.sortKey.toULong().compareTo(rhs.sortKey.toULong())
@@ -18,9 +18,34 @@ open class DrawableQueue internal constructor(){
 
     companion object {
         protected const val MIN_CAPACITY_INCREMENT = 12
+        /** Sort phases, in draw order: the groups, with [DrawableGroup.SHAPE] split in three (see [Entry.sortKey]). */
+        private const val PHASE_BACKGROUND = 0L
+        private const val PHASE_SURFACE = 1L
+        private const val PHASE_SHAPE = 2L
+        private const val PHASE_AFTER_SHAPES = 3L
+        private const val PHASE_SHAPE_ON_TOP = 4L
+        private const val PHASE_SCREEN = 5L
     }
 
     fun offerDrawable(drawable: Drawable, groupId: DrawableGroup, depth: Double) {
+        val phase = when (groupId) {
+            DrawableGroup.BACKGROUND -> PHASE_BACKGROUND
+            DrawableGroup.SURFACE -> PHASE_SURFACE
+            // A shape offered at a camera distance has a negative order; one drawn on top of everything has order 0.
+            DrawableGroup.SHAPE -> if (depth < 0.0) PHASE_SHAPE else PHASE_SHAPE_ON_TOP
+            DrawableGroup.SCREEN -> PHASE_SCREEN
+        }
+        add(drawable, phase, depth)
+    }
+
+    /**
+     * Offers [drawable] after every [DrawableGroup.SHAPE] drawable offered at a camera distance, however near, and
+     * before the ones offered on top of everything (order 0 or more), whatever their orders: the place of a drawable that
+     * composites what the shapes drew, such as [DrawableOitPass]. Drawables offered here keep their offer order.
+     */
+    internal fun offerDrawableAfterShapes(drawable: Drawable) = add(drawable, PHASE_AFTER_SHAPES, 0.0)
+
+    private fun add(drawable: Drawable, phase: Long, order: Double) {
         val capacity = entries.size
         if (capacity == size) {
             val increment = max(capacity shr 1, MIN_CAPACITY_INCREMENT)
@@ -29,7 +54,7 @@ open class DrawableQueue internal constructor(){
             entries = newEntries
         }
         val entry = entries[size] ?: Entry().also { entries[size] = it }
-        entry.set(drawable, groupId, depth, size++)
+        entry.set(drawable, phase, order, size++)
     }
 
     fun getDrawable(index: Int) = if (index < size) entries[index]?.drawable else null
@@ -58,21 +83,23 @@ open class DrawableQueue internal constructor(){
     protected open class Entry {
         var drawable: Drawable? = null
         /**
-         * Pre-computed sort key encoding groupId (bits 63-62), order top 30 bits (bits 61-32),
-         * ordinal low 30 bits (bits 29-0). The order field is converted via the IEEE 754
-         * total-order transform so negative depths (used by 3D shapes to prioritize closer
-         * objects) sort correctly. Bit 63 encodes groupId MSB — use unsigned comparison.
+         * Pre-computed sort key encoding the phase (bits 63-61), order top 30 bits (bits 60-31), ordinal low 30 bits
+         * (bits 29-0). The phase is the group, except that [DrawableGroup.SHAPE] drawables with a negative order (at a
+         * camera distance) sort before the ones drawn after shapes ([offerDrawableAfterShapes]), and those before
+         * shapes with order 0 or more (on top of everything): the phase, not the order's truncated bits, keeps these
+         * apart. The order field is converted via the IEEE 754 total-order transform so negative depths (used by 3D
+         * shapes to prioritize closer objects) sort correctly. Bit 63 encodes the phase MSB — use unsigned comparison.
          */
         var sortKey = 0L
 
-        fun set(drawable: Drawable, groupId: DrawableGroup, order: Double, ordinal: Int) {
+        fun set(drawable: Drawable, phase: Long, order: Double, ordinal: Int) {
             this.drawable = drawable
             val orderBits = order.toRawBits()
             // IEEE 754 total-order transform: negative doubles → invert all bits (restores
             // ascending magnitude order); non-negative doubles → flip sign bit only.
             val sortableOrderBits = if (orderBits < 0) orderBits.inv() else orderBits xor Long.MIN_VALUE
-            sortKey = (groupId.ordinal.toLong() shl 62) or
-                    ((sortableOrderBits ushr 2) and 0x3FFFFFFF00000000L) or
+            sortKey = (phase shl 61) or
+                    ((sortableOrderBits ushr 34) shl 31) or
                     (ordinal.toLong() and 0x3FFFFFFFL)
         }
 

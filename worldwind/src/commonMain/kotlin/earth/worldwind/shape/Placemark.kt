@@ -10,6 +10,7 @@ import earth.worldwind.render.AbstractRenderable
 import earth.worldwind.render.Color
 import earth.worldwind.render.RenderContext
 import earth.worldwind.render.Texture
+import earth.worldwind.render.batch.quad.QuadBatch
 import earth.worldwind.render.image.ImageSource
 import earth.worldwind.render.program.BasicShaderProgram
 import earth.worldwind.render.program.TriangleShaderProgram
@@ -151,6 +152,13 @@ open class Placemark @JvmOverloads constructor(
      * The distance from the camera to the placemark in meters.
      */
     protected var cameraDistance = 0.0
+    /** The squared camera distance used for ordering this frame: 0 when always on top, the viewing distance in 2D. */
+    private var cameraDistanceSq = 0.0
+    /**
+     * This placemark's place in the draw order of the [QuadBatch] quads, fixed the first time it is batched, so that
+     * overlapping quads keep their stacking from frame to frame, in every cell and in every window. -1 until then.
+     */
+    internal var batchOrder = -1L
     /**
      * Reuses window-independent conversion terms of [position] across frames.
      */
@@ -197,29 +205,146 @@ open class Placemark @JvmOverloads constructor(
         // Filter out renderable outside projection limits.
         if (rc.globe.projectionLimits?.contains(position) == false) return
 
-        // Compute the placemark's Cartesian model point. If the placemark's position is terrain-dependent but off the
-        // terrain, then compute it ABSOLUTE so that we have a point for the placemark and are thus able to draw it.
-        // Otherwise, its image and label portion that are potentially over the terrain won't get drawn, and would
-        // disappear as soon as there is no terrain at the placemark's position. This can occur at the window edges.
-        val effectiveAltitudeMode = if (rc.globe.is2D) AltitudeMode.CLAMP_TO_GROUND else altitudeMode
-        pointMemo.geographicToCartesian(rc, position, effectiveAltitudeMode, placePoint)
+        // Compute the placemark's Cartesian model point.
+        computePlacePoint(rc, placePoint)
 
         // Skip placemarks far off screen before level of detail, attributes and texture
         if (!rc.isPickMode && isFarOffScreen(rc)) return
 
-        // Compute the squared camera distance to the place point for ordering and comparisons; compute the actual
-        // distance only when needed for math (eye-distance scaling, billboard pixel size, level-of-detail selector).
-        val cameraDistanceSq = if (isAlwaysOnTop) 0.0 else if (rc.globe.is2D) rc.viewingDistance * rc.viewingDistance
-        else rc.cameraPoint.distanceToSquared(placePoint)
-        cameraDistance = if (levelOfDetailSelector != null || isEyeDistanceScaling || isBillboardingEnabled && !isAlwaysOnTop)
-            sqrt(cameraDistanceSq) else 0.0
+        if (selectFrameAttributes(rc)) drawIndividually(rc)
+    }
+
+    /**
+     * Renders this placemark through [batch] when it can be drawn batched this frame, or individually otherwise.
+     * Shares the point, off-screen, level-of-detail and attribute steps with [doRender]; the batch keeps the point and
+     * the icon's instance data across frames.
+     */
+    internal fun renderBatched(rc: RenderContext, batch: QuadBatch) {
+        if (rc.globe.projectionLimits?.contains(position) == false) return batch.hide(this)
+        batch.resolvePlacePoint(rc, this, placePoint)
+        // Far off screen, as doRender skips it: a cell in view may hold many placemarks out of view, which would
+        // otherwise each be evaluated and send their quads to the GPU.
+        if (isFarOffScreen(rc)) return batch.hideOffScreen(this)
+        // Nothing the last evaluation depends on changed: keep its outcome (see QuadBatch.reuseFrameState). The label of
+        // a batched placemark is not part of it: it is drawn individually every frame all the same.
+        if (batch.reuseFrameState(rc, this)) {
+            if (!batch.isBatched(this)) return
+            if (label.isNullOrEmpty()) return batch.setLabelDrawn(this, false)
+            computeCameraDistance(rc)
+            determineActiveAttributes(rc)
+            drawLabelIndividually(rc, batch)
+            return
+        }
+        if (!selectFrameAttributes(rc)) {
+            batch.hide(this)
+            batch.recordFrameState(rc, this, QuadBatch.LOD_HIDDEN)
+            return
+        }
+        if (canDrawBatched(rc)) {
+            // The icon and leader are batched; the label is drawn individually.
+            if (mustDrawLeader(rc)) batch.updateLeader(rc, this, activeAttributes) else batch.hideLeader(this)
+            batch.update(rc, this, activeAttributes)
+            batch.recordFrameState(rc, this, QuadBatch.LOD_BATCHED)
+            drawLabelIndividually(rc, batch)
+        } else {
+            batch.hide(this)
+            batch.recordFrameState(rc, this, QuadBatch.LOD_INDIVIDUAL)
+            batch.markDrawnIndividually(offScreenCullMargin * rc.densityFactor)
+            drawIndividually(rc)
+        }
+    }
+
+    /** The batch drawing this placemark's icon while [drawLabelIndividually] draws its label; null otherwise. */
+    private var labelBatch: QuadBatch? = null
+    /** Window depth the label is pulled towards the eye by while [drawLabelIndividually] draws it. */
+    private var labelDepthBias = 0.0
+
+    /**
+     * Draws this frame's label, when it shows, with its own drawable, its icon and leader drawn by [batch]. Notes in
+     * [batch] whether it shows, so that a picking frame picks the placemark individually, label included.
+     */
+    private fun drawLabelIndividually(rc: RenderContext, batch: QuadBatch) {
+        val isShown = isLabelInRange() && mustDrawLabel(rc)
+        batch.setLabelDrawn(this, isShown)
+        if (!isShown) return
+        batch.markDrawnIndividually(offScreenCullMargin * rc.densityFactor)
+        // At the point the batch draws the icon at, and in front of it, as the individual path draws it after the
+        // icon: otherwise the icon, pulled nearer by the batch, covers it.
+        labelBatch = batch
+        labelDepthBias = batch.individualLabelDepthBias(this)
+        try {
+            drawIndividually(rc, isLabelOnly = true)
+        } finally {
+            labelBatch = null
+            labelDepthBias = 0.0
+        }
+    }
+
+    /**
+     * Whether this frame's placemark can be drawn by a [QuadBatch]: a textured icon that is not drawn on top of
+     * everything. Its label, if any, is drawn individually all the same. Anything else takes the individual path.
+     * Subclasses that change how the icon, label or leader is drawn should return false.
+     */
+    protected open fun canDrawBatched(rc: RenderContext) = !isAlwaysOnTop && activeAttributes.imageSource != null
+
+    private fun isLabelInRange() = !isEyeDistanceScaling ||
+            cameraDistanceSq <= eyeDistanceScalingLabelThreshold * eyeDistanceScalingLabelThreshold
+
+    /**
+     * Computes the placemark's Cartesian model point. If the placemark's position is terrain-dependent but off the
+     * terrain, then compute it ABSOLUTE so that we have a point for the placemark and are thus able to draw it.
+     * Otherwise, its image and label portion that are potentially over the terrain won't get drawn, and would
+     * disappear as soon as there is no terrain at the placemark's position. This can occur at the window edges.
+     */
+    internal fun computePlacePoint(rc: RenderContext, result: Vec3) {
+        val effectiveAltitudeMode = if (rc.globe.is2D) AltitudeMode.CLAMP_TO_GROUND else altitudeMode
+        pointMemo.geographicToCartesian(rc, position, effectiveAltitudeMode, result)
+    }
+
+    /** Computes the Cartesian point on the ground below the placemark's position: the lower end of its leader. */
+    internal fun computeGroundPoint(rc: RenderContext, result: Vec3) {
+        pointMemo.geographicToCartesian(rc, position, AltitudeMode.CLAMP_TO_GROUND, result)
+    }
+
+    /** Computes the surface normal at the placemark's position, along which billboarded icons are lifted. */
+    internal fun computeSurfaceNormal(rc: RenderContext, result: Vec3) {
+        pointMemo.geographicToCartesianNormal(rc, position.latitude, position.longitude, result)
+    }
+
+    /**
+     * Computes the camera distance, lets the level-of-detail selector adjust the attributes and determines the active
+     * attributes.
+     *
+     * @return false if the level-of-detail selector skips rendering this frame
+     */
+    private fun selectFrameAttributes(rc: RenderContext): Boolean {
+        computeCameraDistance(rc)
 
         // Allow the placemark to adjust the level of detail based on distance to the camera
-        if (levelOfDetailSelector?.selectLevelOfDetail(rc, this, cameraDistance) == false) return // skip rendering
+        if (levelOfDetailSelector?.selectLevelOfDetail(rc, this, cameraDistance) == false) return false // skip rendering
 
         // Determine the attributes to use for the current render pass.
         determineActiveAttributes(rc)
+        return true
+    }
 
+    /**
+     * Computes the squared camera distance to the place point for ordering and comparisons, and the actual distance
+     * only when needed for math (eye-distance scaling, billboard pixel size, level-of-detail selector).
+     */
+    private fun computeCameraDistance(rc: RenderContext) {
+        cameraDistanceSq = if (isAlwaysOnTop) 0.0 else if (rc.globe.is2D) rc.viewingDistance * rc.viewingDistance
+        else rc.cameraPoint.distanceToSquared(placePoint)
+        cameraDistance = if (levelOfDetailSelector != null || isEyeDistanceScaling || isBillboardingEnabled && !isAlwaysOnTop)
+            sqrt(cameraDistanceSq) else 0.0
+    }
+
+    /**
+     * Draws this placemark's icon, leader and label with their own drawables, from the place point, camera distance
+     * and active attributes computed for this frame; with [isLabelOnly], only the label, placed as it would be with the
+     * icon (a batch draws the icon and leader).
+     */
+    private fun drawIndividually(rc: RenderContext, isLabelOnly: Boolean = false) {
         // Perform point based culling for placemarks who's textures haven't been loaded yet.
         // If the texture hasn't been loaded yet, then perform point-based culling to avoid
         // loading textures for placemarks that are 'probably' outside the viewing frustum.
@@ -256,7 +381,7 @@ open class Placemark @JvmOverloads constructor(
         } else {
             // This branch serves both non-textured attributes and also textures that haven't been loaded yet.
             // We set the size for non-loaded textures to the typical size of a contemporary "small" icon (24px)
-            var size = if (activeAttributes.imageSource != null) 24.0 else activeAttributes.imageScale
+            var size = if (activeAttributes.imageSource != null) PLACEHOLDER_IMAGE_SIZE else activeAttributes.imageScale
             size *= visibilityScale
             activeAttributes.imageOffset.offsetForSize(size, size, offset)
             offsetX = offset.x
@@ -265,8 +390,13 @@ open class Placemark @JvmOverloads constructor(
             scaleX = scaleY
         }
 
-        // Offset along the normal vector to avoid collision with terrain.
-        if (isBillboardingEnabled && offsetY != 0.0) {
+        // Offset along the normal vector to avoid collision with terrain. A label whose icon is batched stands on the
+        // point the batch lifts the icon to, from its packed values (see QuadBatch.iconPoint).
+        val labelBatch = labelBatch
+        if (isLabelOnly && labelBatch != null) {
+            labelBatch.iconPoint(rc, this, placePoint)
+            billboardVector.set(0.0, 0.0, 0.0)
+        } else if (isBillboardingEnabled && offsetY != 0.0) {
             pointMemo.geographicToCartesianNormal(rc, position.latitude, position.longitude, billboardVector)
             // Use real camera distance in billboarding
             val distance = if (isAlwaysOnTop) rc.cameraPoint.distanceTo(placePoint) else cameraDistance
@@ -297,7 +427,7 @@ open class Placemark @JvmOverloads constructor(
 
         // Prepare a drawable for the placemark's leader, if requested. Enqueue the leader drawable before the icon
         // drawable in order to give the icon visual priority over the leader.
-        if (mustDrawLeader(rc)) {
+        if (!isLabelOnly && mustDrawLeader(rc)) {
             // Compute the placemark's Cartesian ground point.
             pointMemo.geographicToCartesian(rc, position, AltitudeMode.CLAMP_TO_GROUND, groundPoint)
 
@@ -306,7 +436,13 @@ open class Placemark @JvmOverloads constructor(
                 val pool = rc.getDrawablePool(DrawableLines.KEY)
                 val drawable = DrawableLines.obtain(pool)
                 prepareDrawableLeader(rc, drawable)
-                rc.offerShapeDrawable(drawable, cameraDistanceSq)
+                // A translucent leader goes to the order-independent transparency pass when it is active, as a
+                // translucent icon does.
+                val leader = activeAttributes.leaderAttributes
+                if (isAlwaysOnTop || leader.outlineColor.alpha * rc.currentLayer.opacity >= 1f ||
+                    !rc.offerTranslucentDrawable(drawable, cameraDistanceSq)) {
+                    rc.offerShapeDrawable(drawable, cameraDistanceSq)
+                }
             }
         }
 
@@ -315,34 +451,34 @@ open class Placemark @JvmOverloads constructor(
 
         // If the placemark's icon is visible, enqueue a drawable icon for processing on the OpenGL thread.
         imageTransform.boundingRectForUnitSquare(imageBounds)
-        if (rc.frustum.intersectsViewport(imageBounds)) {
+        if (!isLabelOnly && rc.frustum.intersectsViewport(imageBounds)) {
             val pool = rc.getDrawablePool(DrawableScreenTexture.KEY)
             val drawable = DrawableScreenTexture.obtain(pool)
             prepareDrawableIcon(rc, drawable, activeTexture)
-            rc.offerShapeDrawable(drawable, cameraDistanceSq)
+            // A translucent icon goes to the order-independent transparency pass when it is active; one drawn on top
+            // of everything keeps its place after the pass.
+            if (isAlwaysOnTop || !isTranslucent(rc, activeAttributes) || !rc.offerTranslucentDrawable(drawable, cameraDistanceSq)) {
+                rc.offerShapeDrawable(drawable, cameraDistanceSq)
+            }
         }
 
         // If there's a label, perform these same operations for the label texture.
-        if ((!isEyeDistanceScaling || cameraDistanceSq <= eyeDistanceScalingLabelThreshold * eyeDistanceScalingLabelThreshold) && mustDrawLabel(rc)) {
+        if (isLabelInRange() && mustDrawLabel(rc)) {
+            val s = activeAttributes.labelAttributes.scale * visibilityScale
             // Render the label's texture when the label's position is in the frustum. If the label's position is outside
             // the frustum we don't do anything. This ensures that label textures are rendered only as necessary.
             rc.getText(label, activeAttributes.labelAttributes, rc.frustum.containsPoint(placePoint))?.let { labelTexture ->
-                val w = labelTexture.width.toDouble()
-                val h = labelTexture.height.toDouble()
-                val s = activeAttributes.labelAttributes.scale * visibilityScale
-                activeAttributes.labelAttributes.textOffset.offsetForSize(w, h, offset)
-                labelTransform.setTranslation(
-                    screenPlacePoint.x - offset.x * s,
-                    screenPlacePoint.y - offset.y * s,
-                    screenPlacePoint.z
-                )
-                labelTransform.setScale(w * s, h * s, 1.0)
-                labelTransform.boundingRectForUnitSquare(labelBounds)
-                if (rc.frustum.intersectsViewport(labelBounds)) {
+                if (isLabelInView(rc, labelTexture.width.toDouble(), labelTexture.height.toDouble(), s)) {
                     val pool = rc.getDrawablePool(DrawableScreenTexture.KEY)
                     val drawable = DrawableScreenTexture.obtain(pool)
                     prepareDrawableLabel(rc, drawable, labelTexture)
-                    rc.offerShapeDrawable(drawable, cameraDistanceSq)
+                    // Opaque text writes depth in the sorted queue; translucent text goes to the order-independent
+                    // transparency pass when it is active (see Label.makeDrawable).
+                    if (isAlwaysOnTop ||
+                        !Label.isOitText(activeAttributes.labelAttributes, rc.currentLayer.opacity) ||
+                        !rc.offerTranslucentDrawable(drawable, cameraDistanceSq)) {
+                        rc.offerShapeDrawable(drawable, cameraDistanceSq)
+                    }
                 }
             }
         }
@@ -351,6 +487,15 @@ open class Placemark @JvmOverloads constructor(
         if (rc.isPickMode && rc.drawableCount != drawableCount) {
             rc.offerPickedObject(PickedObject.fromRenderable(pickedObjectId, this, rc.currentLayer))
         }
+    }
+
+    /** Places a label image of [w] by [h] pixels at scale [s] in [labelTransform]; whether it shows in the frustum. */
+    private fun isLabelInView(rc: RenderContext, w: Double, h: Double, s: Double): Boolean {
+        activeAttributes.labelAttributes.textOffset.offsetForSize(w, h, offset)
+        labelTransform.setTranslation(screenPlacePoint.x - offset.x * s, screenPlacePoint.y - offset.y * s, screenPlacePoint.z - labelDepthBias)
+        labelTransform.setScale(w * s, h * s, 1.0)
+        labelTransform.boundingRectForUnitSquare(labelBounds)
+        return rc.frustum.intersectsViewport(labelBounds)
     }
 
     /**
@@ -566,6 +711,14 @@ open class Placemark @JvmOverloads constructor(
          */
         const val DEFAULT_EYE_DISTANCE_SCALING_THRESHOLD = 4e5
         protected const val DEFAULT_DEPTH_OFFSET = -0.03
+        /** [DEFAULT_DEPTH_OFFSET] for [QuadBatch], which applies it in the vertex shader. */
+        internal const val BATCH_DEPTH_OFFSET = DEFAULT_DEPTH_OFFSET
+        /** Size of an icon whose texture has not loaded yet: a contemporary "small" icon, in pixels. */
+        internal const val PLACEHOLDER_IMAGE_SIZE = 24.0
+
+        /** Whether an icon drawn with [attributes] blends with what is behind it: a translucent image color or layer. */
+        internal fun isTranslucent(rc: RenderContext, attributes: PlacemarkAttributes) =
+            attributes.imageColor.alpha * rc.currentLayer.opacity < 1f
         private val placePoint = Vec3()
         private val billboardVector = Vec3()
         private val screenPlacePoint = Vec3()

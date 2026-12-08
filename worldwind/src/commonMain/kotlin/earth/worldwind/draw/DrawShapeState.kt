@@ -7,6 +7,8 @@ import earth.worldwind.render.Color
 import earth.worldwind.render.Texture
 import earth.worldwind.render.buffer.BufferObject
 import earth.worldwind.render.program.AbstractShaderProgram
+import earth.worldwind.util.kgl.GL_TRIANGLE_STRIP
+import earth.worldwind.util.kgl.GL_UNSIGNED_INT
 
 open class DrawShapeState internal constructor() {
     companion object {
@@ -46,7 +48,15 @@ open class DrawShapeState internal constructor() {
     val texCoordMatrix = Matrix3()
     val texCoordAttrib = VertexAttrib()
     internal var primCount = 0
-    internal val prims = Array(MAX_DRAW_ELEMENTS) { DrawElements() }
+    /** Grows past [MAX_DRAW_ELEMENTS] for batch drawables, which draw one prim per run of shapes. */
+    internal var prims = Array(MAX_DRAW_ELEMENTS) { DrawElements() }
+        private set
+
+    private fun ensurePrimCapacity(capacity: Int) {
+        if (capacity <= prims.size) return
+        val old = prims
+        prims = Array(maxOf(capacity, old.size * 2)) { if (it < old.size) old[it] else DrawElements() }
+    }
 
     open fun copy(other: DrawShapeState) {
         program = other.program
@@ -72,6 +82,7 @@ open class DrawShapeState internal constructor() {
         textureLod = other.textureLod
         texCoordMatrix.copy(other.texCoordMatrix)
         texCoordAttrib.copy(other.texCoordAttrib)
+        ensurePrimCapacity(other.primCount)
         primCount = other.primCount
         for (i in 0 until other.primCount) {
             val src = other.prims[i]; val dst = prims[i]
@@ -108,10 +119,11 @@ open class DrawShapeState internal constructor() {
         texCoordAttrib.size = 0
         texCoordAttrib.offset = 0
         primCount = 0
-        for (idx in 0 until MAX_DRAW_ELEMENTS) prims[idx].texture = null
+        for (idx in prims.indices) prims[idx].texture = null
     }
 
     open fun drawElements(mode: Int, count: Int, type: Int, offset: Int) {
+        ensurePrimCapacity(primCount + 1)
         val prim = prims[primCount++]
         prim.mode = mode
         prim.count = count
@@ -125,6 +137,25 @@ open class DrawShapeState internal constructor() {
         prim.textureLod = textureLod
         if (texture != null) prim.texCoordMatrix.copy(texCoordMatrix)
         prim.texCoordAttrib.copy(texCoordAttrib)
+    }
+
+    /**
+     * Adds [count] [GL_UNSIGNED_INT] elements at byte [offset] drawn as [mode] with the current color, opacity and line
+     * width, extending the last prim instead when it draws the same way and ends where these begin. Untextured only:
+     * for batch drawables.
+     */
+    internal fun drawElementsMerged(mode: Int, count: Int, offset: Int) {
+        if (primCount > 0) {
+            val last = prims[primCount - 1]
+            if (last.mode == mode && mode != GL_TRIANGLE_STRIP && last.texture == null &&
+                last.offset + last.count * Int.SIZE_BYTES == offset && last.opacity == opacity &&
+                last.lineWidth == lineWidth && last.color == color
+            ) {
+                last.count += count
+                return
+            }
+        }
+        drawElements(mode, count, GL_UNSIGNED_INT, offset)
     }
 
     internal open class DrawElements {

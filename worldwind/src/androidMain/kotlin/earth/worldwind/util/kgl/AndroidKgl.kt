@@ -37,6 +37,18 @@ class AndroidKgl : Kgl {
     override val supportsMultisampleFBO get() = isGles3OrLater
     override val supportsSizedTextureFormats get() = isGles3OrLater
 
+    // Not cached: read once per context by WorldWind.setupDrawContext, after a context loss too.
+    override val supportsHalfFloatColorBuffer: Boolean get() {
+        val ver = GLES20.glGetString(GLES20.GL_VERSION) ?: return false
+        val match = Regex("""OpenGL ES (\d+)\.(\d+)""").find(ver) ?: return false
+        val major = match.groupValues[1].toIntOrNull() ?: 0
+        val minor = match.groupValues[2].toIntOrNull() ?: 0
+        if (major < 3) return false
+        if (major > 3 || minor >= 2) return true
+        val exts = GLES20.glGetString(GL_EXTENSIONS) ?: return false
+        return "GL_EXT_color_buffer_half_float" in exts || "GL_EXT_color_buffer_float" in exts
+    }
+
     // Adreno 540 (S9) renders RGBA32F but lacks the linear-filter extension; Adreno 7xx (S23)
     // advertises it. See [Kgl.supportsFloatTextureLinear].
     override val supportsFloatTextureLinear: Boolean by lazy {
@@ -238,6 +250,9 @@ class AndroidKgl : Kgl {
     override fun clearStencil(s: Int) = GLES20.glClearStencil(s)
 
     override fun blendFunc(sFactor: Int, dFactor: Int) = GLES20.glBlendFunc(sFactor, dFactor)
+
+    override fun blendFuncSeparate(srcRgb: Int, dstRgb: Int, srcAlpha: Int, dstAlpha: Int) =
+        GLES20.glBlendFuncSeparate(srcRgb, dstRgb, srcAlpha, dstAlpha)
 
     override fun colorMask(r: Boolean, g: Boolean, b: Boolean, a: Boolean) = GLES20.glColorMask(r, g, b, a)
 

@@ -201,7 +201,7 @@ abstract class AbstractMesh(attributes: ShapeAttributes) : AbstractShape(attribu
         drawState.isProbeObstacle = isProbeObstacle
 
         // Enqueue the drawable for processing on the OpenGL thread.
-        rc.offerShapeDrawable(drawable, cameraDistanceSq)
+        offerShapeDrawable(rc, drawable, drawState, cameraDistanceSq)
     }
 
     protected open fun drawInterior(rc: RenderContext, drawState: DrawShapeState) {

@@ -2,6 +2,7 @@ package earth.worldwind.render.program
 
 import earth.worldwind.draw.DrawContext
 import earth.worldwind.render.RenderResource
+import earth.worldwind.render.oit.OitShader
 import earth.worldwind.util.Logger.ERROR
 import earth.worldwind.util.Logger.logMessage
 import earth.worldwind.util.kgl.*
@@ -31,8 +32,35 @@ abstract class AbstractShaderProgram: RenderResource {
      */
     protected var program = KglProgram.NONE
     private var mustBuildProgram = true
+    /**
+     * True for the order-independent transparency variant of a program: its fragment shader writes the OIT targets
+     * ([OitShader]). Set on the instance [createOitVariant] returns, before its first use.
+     */
+    internal var isOitVariant = false
+        private set
+    private var oitDepthLocation = KglUniformLocation.NONE
+    private var oitDepthStamp = -1L
+    private var oitVariantCache: AbstractShaderProgram? = null
 
-    override fun release(dc: DrawContext) = deleteProgram(dc)
+    override fun release(dc: DrawContext) {
+        deleteProgram(dc)
+        oitVariantCache?.release(dc)
+        oitVariantCache = null
+    }
+
+    /**
+     * A new instance of this program configured as this one is (same class and constructor arguments), whose
+     * fragment shader writes premultiplied colour to `gl_FragColor`; null when the program has no OIT variant. Drawn
+     * inside the OIT pass instead of this program (see [DrawContext.programFor]).
+     */
+    protected open fun createOitVariant(): AbstractShaderProgram? = null
+
+    /** The OIT variant of this program, created on first use; null when it has none. */
+    internal val oitVariant: AbstractShaderProgram?
+        get() = oitVariantCache ?: createOitVariant()?.also {
+            it.isOitVariant = true
+            oitVariantCache = it
+        }
 
     fun useProgram(dc: DrawContext): Boolean {
         if (mustBuildProgram) {
@@ -54,13 +82,20 @@ abstract class AbstractShaderProgram: RenderResource {
                 try {
                     dc.useProgram(program)
                     initProgram(dc)
+                    if (isOitVariant) oitDepthLocation = gl.getUniformLocation(program, OitShader.DEPTH_UNIFORM)
                 } finally {
                     dc.useProgram(currentProgram)
                 }
             }
         }
-        if (program.isValid()) dc.useProgram(program)
-        return program.isValid()
+        if (!program.isValid()) return false
+        dc.useProgram(program)
+        if (isOitVariant && oitDepthStamp != dc.oitStamp) {
+            oitDepthStamp = dc.oitStamp
+            val p = dc.oitDepthParams
+            dc.gl.uniform4f(oitDepthLocation, p[0], p[1], p[2], p[3])
+        }
+        return true
     }
 
     /**
@@ -72,7 +107,14 @@ abstract class AbstractShaderProgram: RenderResource {
     protected open fun glslVersion(dc: DrawContext): String = dc.gl.glslVersion
 
     protected open fun buildProgram(dc: DrawContext) {
-        val version = glslVersion(dc)
+        // The OIT variant's two fragment outputs need GLSL ES 3.00 / GLSL 3.30.
+        val version = glslVersion(dc).let { v ->
+            val gl3 = dc.gl.glslVersion3
+            if (isOitVariant && !v.startsWith(gl3)) gl3 + v.removePrefix(dc.gl.glslVersion) else v
+        }
+        if (isOitVariant) {
+            programSources = arrayOf(programSources[VERTEX_SHADER], OitShader.fragmentSource(programSources[FRAGMENT_SHADER]))
+        }
         val vs = dc.gl.createShader(GL_VERTEX_SHADER)
         dc.gl.shaderSource(vs, version + programSources[VERTEX_SHADER])
         dc.gl.compileShader(vs)

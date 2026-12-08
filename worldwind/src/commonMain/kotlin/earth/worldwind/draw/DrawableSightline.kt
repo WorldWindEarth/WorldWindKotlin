@@ -340,20 +340,30 @@ open class DrawableSightline protected constructor() : Drawable {
      * [DrawableMesh] / [DrawableCollada] all implement the interface; custom drawables opt
      * in the same way. Surface decals, screen-space sprites, line drawables and lambdas
      * don't implement [SightlineOccluder] and are therefore skipped.
+     *
+     * On a frame with an order-independent transparency pass, the translucent drawables are not in the queue itself
+     * but in the pass's [DrawableOitPass.children]: they are walked too, so translucent shapes still occlude.
      */
     protected open fun drawShapesDepth(dc: DrawContext) {
         val queue = dc.drawableQueue ?: return
         for (i in 0 until queue.count) {
             val drawable = queue.getDrawable(i)
-            if (drawable !is SightlineOccluder) continue
-            // Range-cull via the shadow-caster bounds every built-in occluder also exposes;
-            // unbounded occluders dispatch into every face - the safe default.
-            if (drawable is ShadowCaster) {
-                val center = drawable.shadowCasterCenter
-                if (center != null && !intersectsRange(center, drawable.shadowCasterRadius)) continue
-            }
-            drawable.drawSightlineDepth(dc, this)
+            if (drawable is DrawableOitPass) {
+                val children = drawable.children
+                for (j in 0 until children.count) drawOccluderDepth(dc, children.getDrawable(j))
+            } else drawOccluderDepth(dc, drawable)
         }
+    }
+
+    private fun drawOccluderDepth(dc: DrawContext, drawable: Drawable?) {
+        if (drawable !is SightlineOccluder) return
+        // Range-cull via the shadow-caster bounds every built-in occluder also exposes;
+        // unbounded occluders dispatch into every face - the safe default.
+        if (drawable is ShadowCaster) {
+            val center = drawable.shadowCasterCenter
+            if (center != null && !intersectsRange(center, drawable.shadowCasterRadius)) return
+        }
+        drawable.drawSightlineDepth(dc, this)
     }
 
     /**
