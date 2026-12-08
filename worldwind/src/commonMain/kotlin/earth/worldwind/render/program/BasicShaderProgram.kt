@@ -141,4 +141,6 @@ class BasicShaderProgram : AbstractShaderProgram() {
             gl.uniform1f(opacityId, opacity)
         }
     }
+
+    override fun createOitVariant() = BasicShaderProgram()
 }

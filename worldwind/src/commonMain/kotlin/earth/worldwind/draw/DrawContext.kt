@@ -15,7 +15,10 @@ import earth.worldwind.render.buffer.BufferObject
 import earth.worldwind.util.Logger.WARN
 import earth.worldwind.util.Logger.logMessage
 import earth.worldwind.render.buffer.BufferPool
+import earth.worldwind.render.oit.OitTargets
+import earth.worldwind.render.program.AbstractShaderProgram
 import earth.worldwind.render.program.DepthToColorProgram
+import earth.worldwind.render.program.OitCompositeProgram
 import earth.worldwind.util.LruMemoryCache
 import earth.worldwind.util.NumericArray
 import earth.worldwind.util.kgl.*
@@ -185,6 +188,24 @@ open class DrawContext(val gl: Kgl) {
     val groundOverlaySurfaces = mutableListOf<GroundOverlaySurface>()
     /** Draping program; non-null only on frames with [groundOverlaySurfaces]. */
     var surfaceOverlayProgram: earth.worldwind.render.program.SurfaceOverlayProgram? = null
+    /** Composite program of the order-independent transparency pass; non-null only on frames that draw one. */
+    internal var oitProgram: OitCompositeProgram? = null
+    /** Eye distance that scales the OIT weight: the view distance of the frame being drawn. */
+    internal var oitReferenceDistance = 0.0
+    /** True while the order-independent transparency pass draws its translucent drawables. */
+    var isOitPass = false
+        internal set
+    /** Projection m[2][2], m[2][3], orthographic flag and 1 / [oitReferenceDistance] for the OIT weight. */
+    internal val oitDepthParams = FloatArray(4)
+    /** Advances on each frame that draws an OIT pass, so OIT programs upload [oitDepthParams] once per frame. */
+    internal var oitStamp = 0L
+    internal val oitTargets = OitTargets()
+    /**
+     * What the current GL context can do: set when the context is set up, and lowered on the GL thread when a feature
+     * fails on it (see [OitTargets.ensure]). The render thread gets its own copy through the window, never this one.
+     */
+    var capabilities = GlCapabilities.NONE
+        internal set
     private var framebuffer = KglFramebuffer.NONE
     private var program = KglProgram.NONE
     private var textureUnit = GL_TEXTURE0
@@ -194,6 +215,7 @@ open class DrawContext(val gl: Kgl) {
     private var pickFramebufferCache: Framebuffer? = null
     private var pickDepthReadbackFramebufferCache: Framebuffer? = null
     private var scratchFramebufferCache: Framebuffer? = null
+    private var atlasCopyFramebufferCache: Framebuffer? = null
     private var sightlineDepthCubeTextureCache: Texture? = null
     private var sightlineScratchDepthTextureCache: Texture? = null
     private var nullShadowDepthTextureCache: Texture? = null
@@ -285,6 +307,14 @@ open class DrawContext(val gl: Kgl) {
         attachTexture(this@DrawContext, colorAttachment, GL_COLOR_ATTACHMENT0)
         attachTexture(this@DrawContext, depthAttachment, GL_DEPTH_ATTACHMENT)
     }.also { scratchFramebufferCache = it }
+
+    /**
+     * Color-only framebuffer that atlas pages (labels, icons) are attached to while images are copied into them
+     * ([DrawableAtlasCopy]). Framebuffers are never shared between GL contexts, even contexts that share
+     * textures, so each draw context has its own, though windows may share the atlas pages' resource cache. The copy
+     * detaches the page when done, so the framebuffer holds no texture between frames.
+     */
+    internal val atlasCopyFramebuffer get() = atlasCopyFramebufferCache ?: Framebuffer().also { atlasCopyFramebufferCache = it }
 
     /**
      * 24-bit depth texture used as the depth attachment of the shadow-cascade and sightline
@@ -623,6 +653,9 @@ open class DrawContext(val gl: Kgl) {
         groundCoverageRegions.clear()
         groundOverlaySurfaces.clear()
         surfaceOverlayProgram = null
+        oitProgram = null
+        oitReferenceDistance = 0.0
+        isOitPass = false
         scratchBuffer.fill(0)
         scratchList.clear()
         bufferPool.reset()
@@ -636,6 +669,7 @@ open class DrawContext(val gl: Kgl) {
         pickFramebufferCache?.release(this)
         pickDepthReadbackFramebufferCache?.release(this)
         scratchFramebufferCache?.release(this)
+        atlasCopyFramebufferCache?.release(this)
         sightlineDepthCubeTextureCache?.release(this)
         sightlineScratchDepthTextureCache?.release(this)
         nullShadowDepthTextureCache?.release(this)
@@ -646,6 +680,8 @@ open class DrawContext(val gl: Kgl) {
         sensorFrameDepthFramebufferCache?.release(this)
         sensorFrameDepthTextureCache?.release(this)
         for (slots in gaussianPassFramebufferCache.values) for (framebuffer in slots) framebuffer?.release(this)
+        oitTargets.contextLost(this)
+        capabilities = GlCapabilities.NONE
         unitSquareBufferCache?.release(this)
         rectangleElementsBufferCache?.release(this)
         defaultTextureCache?.release(this)
@@ -658,6 +694,7 @@ open class DrawContext(val gl: Kgl) {
         pickFramebufferCache = null
         pickDepthReadbackFramebufferCache = null
         scratchFramebufferCache = null
+        atlasCopyFramebufferCache = null
         sightlineDepthCubeTextureCache = null
         sightlineScratchDepthTextureCache = null
         nullShadowDepthTextureCache = null
@@ -733,6 +770,14 @@ open class DrawContext(val gl: Kgl) {
             gl.activeTexture(textureUnit)
         }
     }
+
+    /**
+     * The program a drawable draws with: inside the order-independent transparency pass, the OIT variant of [program]
+     * when it has one; otherwise [program] itself.
+     */
+    @Suppress("UNCHECKED_CAST")
+    internal fun <P : AbstractShaderProgram> programFor(program: P): P =
+        if (isOitPass) program.oitVariant as P? ?: program else program
 
     /**
      * Returns the name of the OpenGL texture 2D object currently bound to the specified multitexture unit.

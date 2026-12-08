@@ -36,6 +36,17 @@ open class Framebuffer : RenderResource {
         return framebufferName.isValid()
     }
 
+    /**
+     * Removes the texture attached at [attachment], if any. Deleting a texture detaches it only from the framebuffer
+     * bound at the time, in that context: a framebuffer that keeps a texture attached it no longer needs keeps the
+     * texture's storage alive after the texture is released.
+     */
+    fun detachTexture(dc: DrawContext, attachment: Int, textarget: Int = GL_TEXTURE_2D) {
+        if (attachedTextures.remove(attachment) != null && framebufferName.isValid()) {
+            framebufferTexture(dc, null, attachment, textarget)
+        }
+    }
+
     fun getAttachedTexture(attachment: Int) = attachedTextures[attachment] ?: error("Invalid attachment type")
 
     /** Underlying GL framebuffer name. Created lazily on first access. */

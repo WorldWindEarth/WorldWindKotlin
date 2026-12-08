@@ -7,6 +7,8 @@ import earth.worldwind.render.Color
 import earth.worldwind.render.Texture
 import earth.worldwind.render.buffer.BufferObject
 import earth.worldwind.render.program.AbstractShaderProgram
+import earth.worldwind.util.kgl.GL_TRIANGLE_STRIP
+import earth.worldwind.util.kgl.GL_UNSIGNED_INT
 
 open class DrawShapeState internal constructor() {
     companion object {
@@ -46,7 +48,8 @@ open class DrawShapeState internal constructor() {
     val texCoordMatrix = Matrix3()
     val texCoordAttrib = VertexAttrib()
     internal var primCount = 0
-    // Made as a shape first draws that many: most draw one or two of MAX_DRAW_ELEMENTS, and pools keep every state
+    // Made as a shape first draws that many: most draw one or two, and pools keep every state. Batch drawables draw
+    // one prim per run of shapes, so they grow past MAX_DRAW_ELEMENTS.
     internal val prims = ArrayList<DrawElements>(1)
 
     open fun copy(other: DrawShapeState) {
@@ -131,8 +134,26 @@ open class DrawShapeState internal constructor() {
 
     private fun nextPrim(index: Int): DrawElements {
         if (index < prims.size) return prims[index]
-        if (index >= MAX_DRAW_ELEMENTS) throw IndexOutOfBoundsException("At most $MAX_DRAW_ELEMENTS draw elements")
         return DrawElements().also { prims.add(it) }
+    }
+
+    /**
+     * Adds [count] [GL_UNSIGNED_INT] elements at byte [offset] drawn as [mode] with the current color, opacity and line
+     * width, extending the last prim instead when it draws the same way and ends where these begin. Untextured only:
+     * for batch drawables.
+     */
+    internal fun drawElementsMerged(mode: Int, count: Int, offset: Int) {
+        if (primCount > 0) {
+            val last = prims[primCount - 1]
+            if (last.mode == mode && mode != GL_TRIANGLE_STRIP && last.texture == null &&
+                last.offset + last.count * Int.SIZE_BYTES == offset && last.opacity == opacity &&
+                last.lineWidth == lineWidth && last.color == color
+            ) {
+                last.count += count
+                return
+            }
+        }
+        drawElements(mode, count, GL_UNSIGNED_INT, offset)
     }
 
     internal open class DrawElements {

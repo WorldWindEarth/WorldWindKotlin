@@ -329,6 +329,10 @@ open class WorldWindow(
 
         // Remove all cached WebGL resources, which are now invalid.
         engine.reset()
+
+        // Let the layers' batch indexes of this window go: their GPU buffers went with the context. A restored
+        // context lays the batches out again.
+        engine.releaseBatches()
     }
 
     /**
@@ -338,6 +342,12 @@ open class WorldWindow(
     protected open fun contextRestored() {
         // Remove all cached WebGL resources, which are now invalid.
         engine.renderResourceCache.clear()
+
+        // Frames are rendered and drawn on the page's thread: capabilities apply at once.
+        engine.capabilitiesListener = { capabilities ->
+            engine.applyCapabilities(capabilities)
+            requestRedraw()
+        }
 
         // Specify the default WorldWind OpenGL state.
         engine.setupDrawContext()

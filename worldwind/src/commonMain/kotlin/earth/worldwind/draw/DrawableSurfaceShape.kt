@@ -64,6 +64,7 @@ open class DrawableSurfaceShape protected constructor(): Drawable {
     }
 
     override fun recycle() {
+        filteredShapes.clear() // scratch list of the tile pass: drop its references to the frame's drawables
         drawState.reset()
         pool?.release(this)
         pool = null
@@ -158,8 +159,7 @@ open class DrawableSurfaceShape protected constructor(): Drawable {
         // skipped by the draw loop below, leaving the base layer showing through where it should paint).
         var allBuffersLoaded = true
         for (idx in scratchList.indices) {
-            val ds = scratchList[idx].drawState
-            if (ds.vertexBuffer?.isLoaded() == false || ds.elementBuffer?.isLoaded() == false) {
+            if (!scratchList[idx].isGeometryLoaded()) {
                 allBuffersLoaded = false; break
             }
         }
@@ -242,59 +242,7 @@ open class DrawableSurfaceShape protected constructor(): Drawable {
             )
             program.loadClipDistance((textureMvpMatrix.m[11] / (textureMvpMatrix.m[10] - 1.0)).toFloat() / 2.0f) // set value here, but matrix is orthographic and shader clipping won't work as vertices projected orthographically always have .w == 1
             program.loadScreen(colorAttachment.width.toFloat(), colorAttachment.height.toFloat())
-            for (idx in scratchList.indices) {
-                val shape = scratchList[idx]
-                if (shape.drawState.vertexBuffer?.bindBuffer(dc) != true) continue  // vertex buffer unspecified or failed to bind
-                if (shape.drawState.elementBuffer?.bindBuffer(dc) != true) continue  // element buffer unspecified or failed to bind
-
-                // Transform local shape coordinates to texture fragments appropriate for the terrain sector.
-                mvpMatrix.copy(textureMvpMatrix)
-                mvpMatrix.multiplyByTranslation(
-                    shape.drawState.vertexOrigin.x,
-                    shape.drawState.vertexOrigin.y,
-                    shape.drawState.vertexOrigin.z
-                )
-                program.loadModelviewProjection(mvpMatrix)
-                program.enableOneVertexMode(!shape.drawState.isLine)
-                if (shape.drawState.isLine) {
-                    dc.gl.vertexAttribPointer(0 /*pointA*/, 4, GL_FLOAT, false, 20, 0)
-                    dc.gl.vertexAttribPointer(1 /*pointB*/, 4, GL_FLOAT, false, 20, 80)
-                    dc.gl.vertexAttribPointer(2 /*pointC*/, 4, GL_FLOAT, false, 20, 160)
-                    dc.gl.vertexAttribPointer(3 /*vertexTexCoord*/, 1, GL_FLOAT, false, 20, 96)
-                } else {
-                    // Use the shape's vertex point attribute.
-                    dc.gl.vertexAttribPointer(0 /*vertexPoint*/, 3, GL_FLOAT, false, shape.drawState.vertexStride, 0)
-                    dc.gl.vertexAttribPointer(1 /*vertexPoint*/, 3, GL_FLOAT, false, shape.drawState.vertexStride, 0)
-                    dc.gl.vertexAttribPointer(2 /*vertexPoint*/, 3, GL_FLOAT, false, shape.drawState.vertexStride, 0)
-                }
-                // Draw the specified primitives to the framebuffer texture.
-                for (primIdx in 0 until shape.drawState.primCount) {
-                    val prim = shape.drawState.prims[primIdx]
-                    program.loadColor(prim.color)
-                    program.loadOpacity(prim.opacity)
-                    if (prim.texture?.bindTexture(dc) == true) {
-                        program.loadTexCoordMatrix(prim.texCoordMatrix)
-                        program.enableTexture(true)
-                    } else {
-                        program.enableTexture(false)
-                        // prevent "RENDER WARNING: there is no texture bound to unit 0"
-                        dc.defaultTexture.bindTexture(dc)
-                    }
-                    if (shape.drawState.isLine) {
-                        program.loadLineWidth(prim.lineWidth)
-                    } else {
-                        dc.gl.vertexAttribPointer(
-                            3 /*vertexTexCoord*/,
-                            prim.texCoordAttrib.size,
-                            GL_FLOAT,
-                            false,
-                            shape.drawState.vertexStride,
-                            prim.texCoordAttrib.offset
-                        )
-                    }
-                    dc.gl.drawElements(prim.mode, prim.count, prim.type, prim.offset)
-                }
-            }
+            for (idx in scratchList.indices) scratchList[idx].drawToTexture(dc, program, textureMvpMatrix, terrainSector)
             // Resolve MSAA into the single-sample texture the terrain sampler reads from.
             // No-op on the WebGL1 fallback (we already drew into `framebuffer` directly).
             multisampleFramebuffer?.resolveTo(dc, framebuffer)
@@ -306,6 +254,65 @@ open class DrawableSurfaceShape protected constructor(): Drawable {
             dc.gl.enable(GL_DEPTH_TEST)
         }
         return texture
+    }
+
+    /** Whether every buffer this shape draws from has uploaded: until then a tile keeps its last complete texture. */
+    internal open fun isGeometryLoaded() =
+        drawState.vertexBuffer?.isLoaded() != false && drawState.elementBuffer?.isLoaded() != false
+
+    /**
+     * Draws this shape into the texture of the terrain tile covering [terrainSector], whose geographic coordinates
+     * [textureMvpMatrix] maps to the texture.
+     */
+    internal open fun drawToTexture(
+        dc: DrawContext, program: TriangleShaderProgram, textureMvpMatrix: Matrix4, terrainSector: Sector
+    ) {
+        if (drawState.vertexBuffer?.bindBuffer(dc) != true) return  // vertex buffer unspecified or failed to bind
+        if (drawState.elementBuffer?.bindBuffer(dc) != true) return  // element buffer unspecified or failed to bind
+
+        // Transform local shape coordinates to texture fragments appropriate for the terrain sector.
+        mvpMatrix.copy(textureMvpMatrix)
+        mvpMatrix.multiplyByTranslation(drawState.vertexOrigin.x, drawState.vertexOrigin.y, drawState.vertexOrigin.z)
+        program.loadModelviewProjection(mvpMatrix)
+        program.enableOneVertexMode(!drawState.isLine)
+        if (drawState.isLine) {
+            dc.gl.vertexAttribPointer(0 /*pointA*/, 4, GL_FLOAT, false, 20, 0)
+            dc.gl.vertexAttribPointer(1 /*pointB*/, 4, GL_FLOAT, false, 20, 80)
+            dc.gl.vertexAttribPointer(2 /*pointC*/, 4, GL_FLOAT, false, 20, 160)
+            dc.gl.vertexAttribPointer(3 /*vertexTexCoord*/, 1, GL_FLOAT, false, 20, 96)
+        } else {
+            // Use the shape's vertex point attribute.
+            dc.gl.vertexAttribPointer(0 /*vertexPoint*/, 3, GL_FLOAT, false, drawState.vertexStride, 0)
+            dc.gl.vertexAttribPointer(1 /*vertexPoint*/, 3, GL_FLOAT, false, drawState.vertexStride, 0)
+            dc.gl.vertexAttribPointer(2 /*vertexPoint*/, 3, GL_FLOAT, false, drawState.vertexStride, 0)
+        }
+        // Draw the specified primitives to the framebuffer texture.
+        for (primIdx in 0 until drawState.primCount) {
+            val prim = drawState.prims[primIdx]
+            program.loadColor(prim.color)
+            program.loadOpacity(prim.opacity)
+            if (prim.texture?.bindTexture(dc) == true) {
+                program.loadTexCoordMatrix(prim.texCoordMatrix)
+                program.enableTexture(true)
+            } else {
+                program.enableTexture(false)
+                // prevent "RENDER WARNING: there is no texture bound to unit 0"
+                dc.defaultTexture.bindTexture(dc)
+            }
+            if (drawState.isLine) {
+                program.loadLineWidth(prim.lineWidth)
+            } else {
+                dc.gl.vertexAttribPointer(
+                    3 /*vertexTexCoord*/,
+                    prim.texCoordAttrib.size,
+                    GL_FLOAT,
+                    false,
+                    drawState.vertexStride,
+                    prim.texCoordAttrib.offset
+                )
+            }
+            dc.gl.drawElements(prim.mode, prim.count, prim.type, prim.offset)
+        }
     }
 
     protected open fun drawTextureToTerrain(dc: DrawContext, terrain: DrawableTerrain, texture: Texture) {
