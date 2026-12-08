@@ -202,7 +202,7 @@ open class Path @JvmOverloads constructor(
                     rc.offerSurfaceDrawable(d, zOrder)
                 }
             }
-        } else rc.offerShapeDrawable(drawable, cameraDistanceSq)
+        } else offerShapeDrawable(rc, drawable, drawState, cameraDistanceSq)
 
         drawInterior(rc, drawState, cameraDistanceSq)
     }
@@ -287,7 +287,7 @@ open class Path @JvmOverloads constructor(
             drawStateExtrusion.texCoordAttrib.offset = 12
             drawStateExtrusion.drawElements(GL_TRIANGLE_STRIP, currentData.interiorElements.size, GL_UNSIGNED_INT, 0)
 
-            rc.offerShapeDrawable(drawableExtrusion, cameraDistanceSq)
+            offerShapeDrawable(rc, drawableExtrusion, drawStateExtrusion, cameraDistanceSq)
         }
     }
 

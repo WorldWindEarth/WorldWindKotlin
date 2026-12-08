@@ -359,6 +359,8 @@ open class BasicTextureProgram(
         }
     }
 
+    override fun createOitVariant() = BasicTextureProgram(shadowsEnabled)
+
     companion object {
         /**
          * Resolves the [BasicTextureProgram] variant for [rc] - the shadow-aware variant
