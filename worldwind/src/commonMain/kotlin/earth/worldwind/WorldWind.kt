@@ -3,6 +3,7 @@ package earth.worldwind
 import earth.worldwind.draw.BasicDrawableTerrain
 import earth.worldwind.draw.DrawContext
 import earth.worldwind.draw.GpuUploadLimits
+import earth.worldwind.draw.GlCapabilities
 import earth.worldwind.frame.BasicFrameController
 import earth.worldwind.frame.Frame
 import earth.worldwind.frame.FrameController
@@ -19,6 +20,7 @@ import earth.worldwind.layer.shadow.ShadowLayer
 import earth.worldwind.render.RenderContext
 import earth.worldwind.render.RenderResourceCache
 import earth.worldwind.render.program.DepthToColorProgram
+import earth.worldwind.render.program.OitCompositeProgram
 import earth.worldwind.render.program.SurfaceOverlayProgram
 import earth.worldwind.util.Logger
 import earth.worldwind.util.SunPosition
@@ -80,6 +82,33 @@ open class WorldWind @JvmOverloads constructor(
      * Keep pixel scale when changing the height of viewport by adapting field of view
      */
     var isKeepScale = true
+    /**
+     * Draw translucent placemarks and shapes with weighted-blended order-independent transparency: in any order,
+     * without a per-drawable distance sort. Colours where translucent surfaces overlap are a depth-weighted average
+     * rather than an exact back-to-front blend. Used only where the GL context supports it
+     * ([GlCapabilities.isOitSupported]: GLES 3 / WebGL 2 / GL 3.3 with a renderable half-float colour target); elsewhere,
+     * and on pick frames, translucent drawables keep the sorted path. Off by default.
+     *
+     * Limitations while the pass is drawn:
+     * - Translucent content that does not go through the pass keeps its distance sort, and the pass composites after
+     *   all of it: Gaussian splats, translucent COLLADA models, translucent 3D Tiles content, and shapes that set their
+     *   own depth writes. A translucent icon, label or path behind such content then shows
+     *   over it.
+     * - The scene is drawn into a single-sample offscreen framebuffer and copied to the window: a multisampled window
+     *   (JVM GLCapabilities, a custom Android EGL config) loses its antialiasing, and the window's depth buffer holds
+     *   only its cleared value after the frame, for anything that reads it.
+     * - The offscreen targets take about 22 bytes a pixel, and the copy costs a full-screen pass each frame, which
+     *   tile-based mobile GPUs feel in bandwidth.
+     */
+    var isOitEnabled = false
+    /**
+     * Receives, on the GL thread, each new [GlCapabilities] of the context: when [setupDrawContext] reads them, and
+     * when a feature then fails on the context. The window delivers each value to [applyCapabilities] on its render
+     * thread, and asks for a redraw. Until a value arrives the render phase assumes [GlCapabilities.NONE].
+     */
+    var capabilitiesListener: ((GlCapabilities) -> Unit)? = null
+    /** The capabilities last handed to [capabilitiesListener]; GL thread only. */
+    private var publishedCapabilities = GlCapabilities.NONE
     /**
      * Scale of logical pixel size to hardware display pixel size. Used to adopt general level of details to screen density.
      */
@@ -183,6 +212,28 @@ open class WorldWind @JvmOverloads constructor(
 
         // Set the WorldWindow's depth bits.
         depthBits = dc.gl.getParameteri(GL_DEPTH_BITS)
+
+        // Read what the context can do, once per context, and hand it to the render thread.
+        dc.capabilities = GlCapabilities(
+            isOitSupported = dc.gl.supportsSizedTextureFormats && dc.gl.supportsHalfFloatColorBuffer
+        )
+        publishCapabilities(force = true)
+    }
+
+    /**
+     * Applies capabilities of the GL context to the render phase. Call it on the thread that calls [renderFrame], with
+     * each value [capabilitiesListener] receives; frames rendered afterward use it.
+     */
+    open fun applyCapabilities(capabilities: GlCapabilities) {
+        rc.capabilities = capabilities
+    }
+
+    /** Hands [DrawContext.capabilities] to [capabilitiesListener] when they changed, or always when [force]d. */
+    private fun publishCapabilities(force: Boolean = false) {
+        val capabilities = dc.capabilities
+        if (!force && capabilities == publishedCapabilities) return
+        publishedCapabilities = capabilities
+        capabilitiesListener?.invoke(capabilities)
     }
 
     /**
@@ -587,6 +638,7 @@ open class WorldWind @JvmOverloads constructor(
         rc.hasShadowLayer = shadowLayer?.isEnabled == true
         // Raw knob, not the terminator-faded value: normals must stay ready as the fade rises.
         rc.isTerrainReliefEnabled = rc.hasShadowLayer && shadowLayer!!.terrainLambert > 0f
+        rc.isOitAvailable = isOitEnabled && rc.capabilities.isOitSupported
 
         // The depth-as-color shader program is only needed for the pick pass to reconstruct
         // Cartesian points from the depth buffer, so allocate it lazily and only on pick frames.
@@ -620,6 +672,11 @@ open class WorldWind @JvmOverloads constructor(
             for (i in rc.groundOverlaySurfaces.indices) frame.groundOverlaySurfaces.add(rc.groundOverlaySurfaces[i])
             frame.surfaceOverlayProgram = rc.getShaderProgram { SurfaceOverlayProgram() }
             computeTerrainOverlayUvMatrices(frame)
+        }
+        // Order-independent transparency: the frame draws into the scene framebuffer when it has an OIT pass.
+        if (rc.oitPass != null) {
+            frame.oitProgram = rc.getShaderProgram { OitCompositeProgram() }
+            frame.oitReferenceDistance = rc.viewingDistance
         }
 
         // Keep frames coming while budgeted GPU uploads remain.
@@ -735,6 +792,8 @@ open class WorldWind @JvmOverloads constructor(
         dc.groundCoverageRegions.clear()
         for (region in frame.groundCoverageRegions) dc.groundCoverageRegions.add(region)
         dc.surfaceOverlayProgram = frame.surfaceOverlayProgram
+        dc.oitProgram = frame.oitProgram
+        dc.oitReferenceDistance = frame.oitReferenceDistance
         dc.groundOverlaySurfaces.clear()
         for (i in frame.groundOverlaySurfaces.indices) dc.groundOverlaySurfaces.add(frame.groundOverlaySurfaces[i])
 
@@ -746,6 +805,9 @@ open class WorldWind @JvmOverloads constructor(
 
         // Release resources evicted during the previous frame.
         renderResourceCache.releaseEvictedResources(dc)
+
+        // A feature that failed on the context this frame (such as the OIT targets) stops being used from the next one.
+        publishCapabilities()
 
         // Snapshot upload stall for next frame's render-thread throttle feedback.
         if (drawStart != null) {

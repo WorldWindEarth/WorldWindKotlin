@@ -168,6 +168,11 @@ class WorldWindow @OverrideInit constructor(frame: CValue<CGRect>) : UIView(fram
         EAGLContext.setCurrentContext(ctx)
         eaglContext = ctx
 
+        // Frames are rendered and drawn on the main thread: capabilities apply at once.
+        engine.capabilitiesListener = { capabilities ->
+            engine.applyCapabilities(capabilities)
+            requestRedraw()
+        }
         engine.setupDrawContext()
 
         val link = CADisplayLink.displayLinkWithTarget(

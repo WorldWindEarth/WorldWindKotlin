@@ -322,7 +322,13 @@ open class Placemark @JvmOverloads constructor(
                 val pool = rc.getDrawablePool(DrawableLines.KEY)
                 val drawable = DrawableLines.obtain(pool)
                 prepareDrawableLeader(rc, drawable)
-                rc.offerShapeDrawable(drawable, orderSq)
+                // A translucent leader goes to the order-independent transparency pass when it is active, as a
+                // translucent icon does.
+                val leader = activeAttributes.leaderAttributes
+                if (isAlwaysOnTop || leader.outlineColor.alpha * rc.currentLayer.opacity >= 1f ||
+                    !rc.offerTranslucentDrawable(drawable, orderSq)) {
+                    rc.offerShapeDrawable(drawable, orderSq)
+                }
             }
         }
 
@@ -341,7 +347,11 @@ open class Placemark @JvmOverloads constructor(
             val drawable = DrawableScreenTexture.obtain(pool)
             prepareDrawableIcon(rc, drawable, activeTexture)
             if (isOnTop) drawable.enableDepthTest = false
-            rc.offerShapeDrawable(drawable, orderSq)
+            // A translucent icon goes to the order-independent transparency pass when it is active; one drawn on top
+            // of everything keeps its place after the pass.
+            if (isAlwaysOnTop || !isTranslucent(rc, activeAttributes) || !rc.offerTranslucentDrawable(drawable, orderSq)) {
+                rc.offerShapeDrawable(drawable, orderSq)
+            }
         }
 
         // If there's a label, perform these same operations for the label texture.
@@ -365,7 +375,13 @@ open class Placemark @JvmOverloads constructor(
                     val drawable = DrawableScreenTexture.obtain(pool)
                     prepareDrawableLabel(rc, drawable, labelTexture)
                     if (isOnTop) drawable.enableDepthTest = false
-                    rc.offerShapeDrawable(drawable, orderSq)
+                    // Opaque text writes depth in the sorted queue; translucent text goes to the order-independent
+                    // transparency pass when it is active (see Label.makeDrawable).
+                    if (isAlwaysOnTop ||
+                        !Label.isOitText(activeAttributes.labelAttributes, rc.currentLayer.opacity) ||
+                        !rc.offerTranslucentDrawable(drawable, orderSq)) {
+                        rc.offerShapeDrawable(drawable, orderSq)
+                    }
                 }
             }
         }
@@ -633,6 +649,10 @@ open class Placemark @JvmOverloads constructor(
          */
         const val DEFAULT_EYE_DISTANCE_SCALING_THRESHOLD = 4e5
         protected const val DEFAULT_DEPTH_OFFSET = -0.03
+
+        /** Whether an icon drawn with [attributes] blends with what is behind it: a translucent image color or layer. */
+        internal fun isTranslucent(rc: RenderContext, attributes: PlacemarkAttributes) =
+            attributes.imageColor.alpha * rc.currentLayer.opacity < 1f
         private val placePoint = Vec3()
         private val billboardVector = Vec3()
         private val screenPlacePoint = Vec3()

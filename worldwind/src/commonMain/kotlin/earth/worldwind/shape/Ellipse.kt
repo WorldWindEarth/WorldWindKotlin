@@ -542,8 +542,8 @@ open class Ellipse @JvmOverloads constructor(
                 }
             }
         } else {
-            rc.offerShapeDrawable(drawableLines, cameraDistanceSq)
-            rc.offerShapeDrawable(drawable, cameraDistanceSq)
+            offerShapeDrawable(rc, drawableLines, drawStateLines, cameraDistanceSq)
+            offerShapeDrawable(rc, drawable, drawState, cameraDistanceSq)
         }
     }
 
