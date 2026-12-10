@@ -20,6 +20,8 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 import earth.worldwind.globe.Globe
 import earth.worldwind.render.RenderContext
+import earth.worldwind.render.batch.shape.Batch3DGeometry
+import earth.worldwind.render.batch.shape.SurfaceBatchGeometry
 import earth.worldwind.render.buffer.BufferObject
 import earth.worldwind.render.program.TriangleShaderProgram
 import earth.worldwind.shape.PathType.*
@@ -202,7 +204,7 @@ open class Path @JvmOverloads constructor(
                     rc.offerSurfaceDrawable(d, zOrder)
                 }
             }
-        } else rc.offerShapeDrawable(drawable, cameraDistanceSq)
+        } else offerShapeDrawable(rc, drawable, drawState, cameraDistanceSq)
 
         drawInterior(rc, drawState, cameraDistanceSq)
     }
@@ -287,8 +289,49 @@ open class Path @JvmOverloads constructor(
             drawStateExtrusion.texCoordAttrib.offset = 12
             drawStateExtrusion.drawElements(GL_TRIANGLE_STRIP, currentData.interiorElements.size, GL_UNSIGNED_INT, 0)
 
-            rc.offerShapeDrawable(drawableExtrusion, cameraDistanceSq)
+            offerShapeDrawable(rc, drawableExtrusion, drawStateExtrusion, cameraDistanceSq)
         }
+    }
+
+    /** A surface path draws its outline only: the line vertices and their elements. */
+    override fun surfaceBatchGeometry(globeState: Globe.State?, result: SurfaceBatchGeometry): Boolean {
+        val pathData = data[globeState] ?: return false
+        if (pathData.vertexArray.isEmpty()) return false
+        result.set(pathData.vertexOrigin, null, null, pathData.vertexArray, pathData.outlineElements)
+        return true
+    }
+
+    /** Surface outlines draw 1/2 pixel wider: see [drawOutline]. */
+    override val batchOutlineWidthPad get() = 0.5f
+
+    override val supportsBatch3D get() = true
+
+    override fun releaseOwnBuffers(rc: RenderContext) {
+        val cache = rc.renderResourceCache
+        for (pathData in data.values) {
+            cache.remove(pathData.vertexBufferKey)
+            cache.remove(pathData.elementBufferKey)
+            cache.remove(pathData.extrudeVertexBufferKey)
+            cache.remove(pathData.extrudeElementBufferKey)
+        }
+    }
+
+    /** A 3D path draws its outline, and when extruded its verticals and its interior strip. */
+    override fun batch3DGeometry(globeState: Globe.State?, result: Batch3DGeometry): Boolean {
+        val pathData = data[globeState] ?: return false
+        if (pathData.vertexArray.isEmpty()) return false
+        result.origin.copy(pathData.vertexOrigin)
+        result.lineVertices = pathData.vertexArray
+        result.outlineElements = pathData.outlineElements
+        if (isExtrude) {
+            result.verticalElements = pathData.verticalElements
+            if (pathData.extrudeVertexArray.isNotEmpty() && pathData.interiorElements.size > 0) {
+                result.fillVertices = pathData.extrudeVertexArray
+                result.fillParts[0] = pathData.interiorElements
+                result.fillMode = GL_TRIANGLE_STRIP
+            }
+        }
+        return true
     }
 
     override fun computeContentHash() = 1L.mix(positions)

@@ -1,6 +1,8 @@
 package earth.worldwind.shape
 
 import earth.worldwind.PickedObject
+import earth.worldwind.draw.DrawShapeState
+import earth.worldwind.draw.Drawable
 import earth.worldwind.geom.*
 import earth.worldwind.geom.Angle.Companion.degrees
 import earth.worldwind.globe.Globe
@@ -8,6 +10,11 @@ import earth.worldwind.render.AbstractRenderable
 import earth.worldwind.render.Color
 import earth.worldwind.render.RenderContext
 import earth.worldwind.render.Texture
+import earth.worldwind.render.batch.shape.Batch3DGeometry
+import earth.worldwind.render.batch.shape.ShapeBatch3D
+import earth.worldwind.render.batch.shape.ShapeCell
+import earth.worldwind.render.batch.shape.SurfaceBatchGeometry
+import earth.worldwind.render.batch.shape.SurfaceShapeBatch
 import earth.worldwind.render.image.ImageOptions
 import earth.worldwind.render.image.ResamplingMode
 import earth.worldwind.render.image.WrapMode
@@ -134,6 +141,8 @@ abstract class AbstractShape(
     // no-op on freshly created per-state data (refresh flags start true).
     private var lastContentHash = 0L
     protected val boundingData = mutableMapOf<Globe.State?, BoundingData>()
+    /** Changes whenever the shape's geometry is assembled again, so its bounds may have changed. */
+    internal val geometryVersion get() = bufferDataVersion
     // Single-entry cache for the most-recently-used (Globe.State, BoundingData) pair. Most
     // applications render against a single Globe.State, so the map lookup in [doRender] resolves
     // to the same entry every frame; checking the cache first turns it into a field read +
@@ -270,6 +279,16 @@ abstract class AbstractShape(
             lastContentHash = hash
             if (hash != 0L) reset()
         }
+    }
+
+    /**
+     * Whether the shape was changed in place since its last render saw it (see [checkContentState]), without taking
+     * the change in: a batch that drew it in that render no longer holds its geometry, so a picking frame must render
+     * it on its own.
+     */
+    internal fun isChangedSinceRender(): Boolean {
+        val hash = computeContentHash()
+        return hash != 0L && hash != lastContentHash
     }
 
     /** SplitMix64-style avalanche step for [computeContentHash] fingerprints. */
@@ -415,11 +434,12 @@ abstract class AbstractShape(
     }
 
 
-    override fun doRender(rc: RenderContext) {
-        // Resolve the per-Globe.State BoundingData. Fast path: identity-compare against the
-        // single-entry cache (lastBoundingDataState/lastBoundingData) before hitting the map.
-        // Most applications render against one Globe.State, so this is a HashMap.get → field
-        // read for every shape per frame.
+    /**
+     * Resolves the per-Globe.State BoundingData. Fast path: identity-compare against the single-entry cache
+     * (lastBoundingDataState/lastBoundingData) before hitting the map. Most applications render against one
+     * Globe.State, so this is a HashMap.get → field read for every shape per frame.
+     */
+    private fun resolveBoundingData(rc: RenderContext) {
         val state = rc.globeState
         currentBoundindData = if (lastBoundingData != null && lastBoundingDataState === state) {
             lastBoundingData!!
@@ -429,7 +449,10 @@ abstract class AbstractShape(
                 lastBoundingData = it
             }
         }
+    }
 
+    override fun doRender(rc: RenderContext) {
+        resolveBoundingData(rc)
         if (!isWithinProjectionLimits(rc) || isVisible?.invoke(this, rc) == false) return
 
         // Pick up in-place mutations of positions/boundaries/centers. Must run before the
@@ -475,6 +498,127 @@ abstract class AbstractShape(
         }
     }
 
+    /** How a [ShapeCell]'s batches draw this shape in a frame: see [prepareBatched]. */
+    internal enum class BatchMode {
+        /**
+         * Draws nothing this frame: hidden by [isVisible], outside the projection limits, out of view (and needing no
+         * assembly), or with nothing to draw.
+         */
+        HIDDEN,
+        /** Renders on its own this frame: a shape the batches cannot draw, or its geometry must be assembled first. */
+        INDIVIDUAL,
+        /** Drawn from a [SurfaceShapeBatch] with [batchAttributes], from the geometry [surfaceBatchGeometry] gives. */
+        BATCHED,
+        /** A 3D shape drawn from a [ShapeBatch3D] with [batchAttributes], from the geometry [batch3DGeometry] gives. */
+        BATCHED_3D
+    }
+
+    /**
+     * Runs the per-frame checks of [doRender] up to the point where the shape would make its drawables, and tells how
+     * a batch draws it: a shape that a batch can draw makes no drawable, so it skips the drawable setup, the buffer
+     * lookups and the per-shape draw. Its geometry is assembled here when it must be, within the frame's assembly
+     * budget as [doRender] assembles it, and nothing is uploaded: a batch copies it. A shape the budget leaves without
+     * geometry draws nothing this frame, as it would on its own. Batched are only static, untextured shapes: surface
+     * shapes that stay on one side of the antimeridian, and 3D shapes of the types that hand their geometry over
+     * ([supportsBatch3D]; see also [prepareBatched3D]). Anything else renders on its own, exactly as [render] does.
+     * Lighting does not apply to the texture a surface shape is drawn into, so it does not keep a shape out of the
+     * surface batch, and a translucent surface shape draws into it in the layer's order like any other.
+     */
+    internal fun prepareBatched(rc: RenderContext): BatchMode {
+        resolveBoundingData(rc)
+        if (!isWithinProjectionLimits(rc) || isVisible?.invoke(this, rc) == false) return BatchMode.HIDDEN
+        checkContentState()
+        isSurfaceShape = rc.globe.is2D || altitudeMode == AltitudeMode.CLAMP_TO_GROUND && isFollowTerrain
+        if (!isSurfaceShape && !supportsBatch3D || isDynamic || rc.currentLayer.isDynamic) return BatchMode.INDIVIDUAL
+        // Out of view, as render does: a shape that needs no assembly waits for terrain changes until it is seen again,
+        // so loading elevations does not assemble every shape of a cell in view, nor take it out of its batch.
+        if (!intersectsFrustum(rc) && !intersectsAnySightlineBound(rc) && !intersectsAnyShadowCascade(rc) &&
+            !mustAssembleGeometry(rc)) return BatchMode.HIDDEN
+        checkTerrainState(rc)
+        if (!shouldMakeDrawable(rc)) return BatchMode.HIDDEN
+        if (!prepareGeometry(rc)) return BatchMode.HIDDEN
+        if (!hasGeometry) return BatchMode.INDIVIDUAL
+        val bounds = currentBoundindData
+        if (isSurfaceShape && (bounds.crossesAntimeridian || bounds.boundingSector.isEmpty)) return BatchMode.INDIVIDUAL
+        determineActiveAttributes(rc)
+        val active = activeAttributes
+        if (active.interiorImageSource != null || active.outlineImageSource != null) return BatchMode.INDIVIDUAL
+        return if (isSurfaceShape) BatchMode.BATCHED else prepareBatched3D(rc, active)
+    }
+
+    /**
+     * The 3D part of [prepareBatched]: a batch draws a 3D shape only when its drawables would need nothing of their
+     * own. Depth-test-off shapes draw in camera-distance order, occluder-only shapes and shapes seen by shadows or
+     * sightlines feed those passes per shape. Translucent parts blend in the order-independent transparency pass,
+     * which batching frames always have (see [earth.worldwind.layer.RenderableLayer.isShapeBatching]).
+     */
+    private fun prepareBatched3D(rc: RenderContext, active: ShapeAttributes): BatchMode {
+        if (!active.isDepthTest || isOccluderOnly || rc.hasShadowLayer || rc.sightlineBounds.isNotEmpty()) {
+            return BatchMode.INDIVIDUAL
+        }
+        batchDepthOffset = clampToGroundDepthOffset(rc)
+        return BatchMode.BATCHED_3D
+    }
+
+    /**
+     * Assembles this shape's geometry when it must be, as [prepareBatched] does, for a batch index to place it by its
+     * bounds before its first render: true when it has geometry then. False for a shape no batch draws (dynamic, or of
+     * a dynamic layer), and when the frame's assembly budget is spent. Uploads nothing.
+     */
+    internal fun assembleForBatch(rc: RenderContext): Boolean {
+        if (isDynamic || rc.currentLayer.isDynamic) return false
+        resolveBoundingData(rc)
+        checkContentState()
+        isSurfaceShape = rc.globe.is2D || altitudeMode == AltitudeMode.CLAMP_TO_GROUND && isFollowTerrain
+        if (!isSurfaceShape && !supportsBatch3D) return false
+        checkTerrainState(rc)
+        return prepareGeometry(rc) && hasGeometry
+    }
+
+    /**
+     * Lets go of this shape's own GPU buffers in [rc]'s window, for every globe state: a batch draws it from the batch's
+     * buffers. The buffers are made again, from the geometry the shape keeps, if it ever renders on its own. Does
+     * nothing by default.
+     */
+    internal open fun releaseOwnBuffers(rc: RenderContext) {}
+
+    /** Whether this shape type hands its 3D geometry to a [ShapeBatch3D] ([batch3DGeometry]). */
+    internal open val supportsBatch3D get() = false
+
+    /** The depth offset the last [prepareBatched] that returned [BatchMode.BATCHED_3D] chose. */
+    internal var batchDepthOffset = 0.0
+        private set
+
+    /**
+     * Writes the 3D geometry this shape assembled for [globeState] into [result], for a [ShapeBatch3D] to copy: false
+     * when it has none. Only valid for a shape [prepareBatched] lets the batch draw.
+     */
+    internal open fun batch3DGeometry(globeState: Globe.State?, result: Batch3DGeometry) = false
+
+    /** The attributes the last [prepareBatched] that returned [BatchMode.BATCHED] chose, until the next shape's. */
+    internal val batchAttributes: ShapeAttributes get() = activeAttributes
+
+    /**
+     * Writes the surface geometry this shape assembled for [globeState] into [result], for a batch to copy: false when
+     * it has none. Only valid for a shape [prepareBatched] lets the batch draw.
+     */
+    internal open fun surfaceBatchGeometry(globeState: Globe.State?, result: SurfaceBatchGeometry) = false
+
+    /** The pixels a surface outline of this shape adds to its outline width (see the subclasses' drawOutline). */
+    internal open val batchOutlineWidthPad get() = 0f
+
+    /**
+     * Whether the first surface drawable this shape offers with [attributes] asks for lit terrain compositing: the
+     * composite lights a group of surface drawables by its first one, and only a lit fill does (never a line).
+     */
+    internal open fun batchLeadsLit(attributes: ShapeAttributes) = false
+
+    /** The bounds the last render with [globeState] left, or null before any. */
+    internal fun boundsFor(globeState: Globe.State?): BoundingData? {
+        val last = lastBoundingData
+        return if (last != null && lastBoundingDataState === globeState) last else boundingData[globeState]
+    }
+
     /**
      * Indicates whether this shape is within the current globe's projection limits. Subclasses may implement
      * this method to perform the test. The default implementation returns true.
@@ -482,6 +626,16 @@ abstract class AbstractShape(
      * @returns true if this shape is within or intersects the current globe's projection limits, otherwise false.
      */
     protected open fun isWithinProjectionLimits(rc: RenderContext) = true
+
+    /**
+     * Offers a 3D drawable of this shape: a translucent one (drawn without depth writes) to the frame's
+     * order-independent transparency pass when it is active, otherwise at its camera distance.
+     */
+    protected fun offerShapeDrawable(rc: RenderContext, drawable: Drawable, drawState: DrawShapeState, cameraDistanceSq: Double) {
+        if (drawState.enableDepthWrite || drawState.isOccluderOnly || !rc.offerTranslucentDrawable(drawable, cameraDistanceSq)) {
+            rc.offerShapeDrawable(drawable, cameraDistanceSq)
+        }
+    }
 
     protected open fun intersectsFrustum(rc: RenderContext) = with(currentBoundindData) {
         // 3D shapes have a real Cartesian bounding box; check it against the view frustum.

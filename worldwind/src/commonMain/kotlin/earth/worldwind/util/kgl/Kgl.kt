@@ -569,6 +569,8 @@ interface Kgl {
 
     fun blendFunc(sFactor: Int, dFactor: Int)
 
+    fun blendFuncSeparate(srcRgb: Int, dstRgb: Int, srcAlpha: Int, dstAlpha: Int)
+
     fun viewport(x: Int, y: Int, width: Int, height: Int)
     fun scissor(x: Int, y: Int, width: Int, height: Int)
     fun clearColor(r: Float, g: Float, b: Float, a: Float)
@@ -642,6 +644,13 @@ interface Kgl {
      * float colour attachments.
      */
     val maxRenderableFloatBits: Int get() = if (supportsSizedTextureFormats) 32 else 0
+    /**
+     * `true` when a `GL_RGBA16F` colour texture completes a framebuffer: core in desktop GL 3.3 and GLES 3.2; on
+     * GLES 3.0 / 3.1 and WebGL 2 it needs `EXT_color_buffer_half_float` or `EXT_color_buffer_float`. Answered from
+     * the context's version and extensions, so read it on the GL thread with the context current; the WebGL backends
+     * also enable the extension they find. `false` here; each backend overrides.
+     */
+    val supportsHalfFloatColorBuffer: Boolean get() = false
     /**
      * `true` when `GL_LINEAR` filtering is valid on a 32-bit-float colour texture. RGBA32F +
      * `GL_LINEAR` is texture-complete only with `OES_texture_float_linear` /

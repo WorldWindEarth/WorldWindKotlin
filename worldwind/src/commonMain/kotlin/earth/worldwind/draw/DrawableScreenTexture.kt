@@ -41,7 +41,7 @@ open class DrawableScreenTexture protected constructor(): Drawable {
     }
 
     override fun draw(dc: DrawContext) {
-        val program = program ?: return // program unspecified
+        val program = dc.programFor(program ?: return) // program unspecified
         if (!program.useProgram(dc)) return // program failed to build
         if (!dc.unitSquareBuffer.bindBuffer(dc)) return // vertex buffer failed to bind
 
@@ -76,7 +76,7 @@ open class DrawableScreenTexture protected constructor(): Drawable {
     }
 
     protected open fun doDraw(dc: DrawContext, drawable: DrawableScreenTexture) {
-        val program = drawable.program ?: return
+        val program = dc.programFor(drawable.program ?: return)
 
         // Use the drawable's color.
         program.loadColor(drawable.color)

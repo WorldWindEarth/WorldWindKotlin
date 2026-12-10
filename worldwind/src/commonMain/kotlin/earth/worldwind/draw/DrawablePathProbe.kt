@@ -74,20 +74,30 @@ open class DrawablePathProbe protected constructor() : DrawableSightline() {
         })
     }
 
-    /** Like [drawShapesDepth], minus the shapes that opted out of probes. */
+    /**
+     * Like [drawShapesDepth], minus the shapes that opted out of probes. Translucent drawables in the frame's
+     * [DrawableOitPass] are walked too, as there.
+     */
     protected open fun drawProbeOccluders(dc: DrawContext) {
         val queue = dc.drawableQueue ?: return
         for (i in 0 until queue.count) {
             val drawable = queue.getDrawable(i)
-            if (drawable !is SightlineOccluder || drawable is DrawableSightline) continue
-            if (drawable is DrawableShape && !drawable.drawState.isProbeObstacle) continue
-            if (drawable is DrawableMesh && !drawable.drawState.isProbeObstacle) continue
-            if (drawable is ShadowCaster) {
-                val center = drawable.shadowCasterCenter
-                if (center != null && !intersectsRange(center, drawable.shadowCasterRadius)) continue
-            }
-            drawable.drawSightlineDepth(dc, this)
+            if (drawable is DrawableOitPass) {
+                val children = drawable.children
+                for (j in 0 until children.count) drawProbeOccluder(dc, children.getDrawable(j))
+            } else drawProbeOccluder(dc, drawable)
         }
+    }
+
+    private fun drawProbeOccluder(dc: DrawContext, drawable: Drawable?) {
+        if (drawable !is SightlineOccluder || drawable is DrawableSightline) return
+        if (drawable is DrawableShape && !drawable.drawState.isProbeObstacle) return
+        if (drawable is DrawableMesh && !drawable.drawState.isProbeObstacle) return
+        if (drawable is ShadowCaster) {
+            val center = drawable.shadowCasterCenter
+            if (center != null && !intersectsRange(center, drawable.shadowCasterRadius)) return
+        }
+        drawable.drawSightlineDepth(dc, this)
     }
 
     companion object {

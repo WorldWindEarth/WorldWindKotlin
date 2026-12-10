@@ -40,7 +40,7 @@ open class DrawableShape protected constructor(): Drawable, SightlineOccluder, S
     override fun draw(dc: DrawContext) {
         if (drawState.isOccluderOnly) return // queued only for the sightline depth pass
         // TODO shape batching
-        val program = drawState.program as? TriangleShaderProgram ?: return // program unspecified
+        val program = dc.programFor(drawState.program as? TriangleShaderProgram ?: return) // program unspecified
         if (!program.useProgram(dc)) return // program failed to build
         if (drawState.vertexBuffer?.bindBuffer(dc) != true) return  // vertex buffer unspecified or failed to bind
         if (drawState.elementBuffer?.bindBuffer(dc) != true) return  // element buffer unspecified or failed to bind

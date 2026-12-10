@@ -59,8 +59,12 @@ open class UploadQueue internal constructor() {
         size = 0
     }
 
+    /** Drops the queued uploads of a frame that was not drawn, telling each upload's owner it is done with. */
     fun clearUploads() {
-        for (idx in 0 until size) entries[idx]?.recycle()
+        for (idx in 0 until size) entries[idx]?.let {
+            it.onUploaded?.invoke()
+            it.recycle()
+        }
         size = 0
     }
 
