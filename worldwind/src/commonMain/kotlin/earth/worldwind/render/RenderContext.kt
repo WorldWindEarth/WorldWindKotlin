@@ -25,6 +25,7 @@ import earth.worldwind.util.SynchronizedPool
 import earth.worldwind.util.glu.GLU
 import earth.worldwind.util.glu.GLUtessellator
 import kotlinx.coroutines.CompletableDeferred
+import kotlin.math.max
 import kotlin.math.tan
 import kotlin.reflect.KClass
 import kotlin.time.Instant
@@ -217,6 +218,8 @@ open class RenderContext {
     private var pixelSizeFactor = 0.0
     private var assembliesThisFrame = 0
     private var assemblyNanosThisFrame = 0L
+    // Render time of the last frame outside geometry assembly; kept across frames
+    private var lastFrameOtherNanos = 0L
     private val userProperties = mutableMapOf<Any, Any>()
     val drawablePools = HashMap<KClass<*>, Pool<*>>()
     private var textRenderer = TextRenderer(this)
@@ -284,8 +287,7 @@ open class RenderContext {
     fun requestRedraw() { isRedrawRequested = true }
 
     fun canAssembleGeometry(): Boolean {
-        if (assembliesThisFrame >= maxAssembliesPerFrame
-            || assemblyNanosThisFrame >= maxAssemblyTimeMillis * 1_000_000L) {
+        if (assembliesThisFrame >= maxAssembliesPerFrame || assemblyNanosThisFrame >= assemblyBudgetNanos()) {
             isRedrawRequested = true
             return false
         }
@@ -295,6 +297,13 @@ open class RenderContext {
 
     /** Charges [nanos] of actual geometry assembly time against this frame's [maxAssemblyTimeMillis] budget. */
     fun recordAssemblyTime(nanos: Long) { assemblyNanosThisFrame += nanos }
+
+    /** Takes the render time of the frame that ends now, before [reset], to size the next frame's assembly budget. */
+    fun recordFrameTime(nanos: Long) { lastFrameOtherNanos = nanos - assemblyNanosThisFrame }
+
+    // A heavy scene spends most of each frame redrawing: building only maxAssemblyTimeMillis per frame would drain a
+    // large backlog over hundreds of frames, so let assembly take as long as the rest of the last frame did
+    private fun assemblyBudgetNanos() = max(maxAssemblyTimeMillis * 1_000_000L, lastFrameOtherNanos)
 
     /**
      * Returns the height of a pixel at a given distance from the eye point. This method assumes the model of a screen

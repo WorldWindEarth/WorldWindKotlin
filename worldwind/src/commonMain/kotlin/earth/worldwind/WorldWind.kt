@@ -489,6 +489,7 @@ open class WorldWind @JvmOverloads constructor(
     open fun renderFrame(frame: Frame): Boolean {
         // Mark the beginning of a frame render.
         val pickMode = frame.isPickMode
+        val renderStart = TimeSource.Monotonic.markNow()
         if (!pickMode) frameMetrics?.beginRendering(rc)
 
         // Snapshot collision-relevant globe state once; reused by the rc assignments below to avoid
@@ -619,6 +620,7 @@ open class WorldWind @JvmOverloads constructor(
 
         // Mark the end of a frame render.
         if (!pickMode) frameMetrics?.endRendering(rc)
+        if (!pickMode) rc.recordFrameTime(renderStart.elapsedNow().inWholeNanoseconds)
 
         // Reset the render context's state in preparation for the next frame.
         rc.reset()
