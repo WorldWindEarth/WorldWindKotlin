@@ -46,7 +46,8 @@ open class DrawShapeState internal constructor() {
     val texCoordMatrix = Matrix3()
     val texCoordAttrib = VertexAttrib()
     internal var primCount = 0
-    internal val prims = Array(MAX_DRAW_ELEMENTS) { DrawElements() }
+    // Made as a shape first draws that many: most draw one or two of MAX_DRAW_ELEMENTS, and pools keep every state
+    internal val prims = ArrayList<DrawElements>(1)
 
     open fun copy(other: DrawShapeState) {
         program = other.program
@@ -74,11 +75,12 @@ open class DrawShapeState internal constructor() {
         texCoordAttrib.copy(other.texCoordAttrib)
         primCount = other.primCount
         for (i in 0 until other.primCount) {
-            val src = other.prims[i]; val dst = prims[i]
+            val src = other.prims[i]; val dst = nextPrim(i)
             dst.mode = src.mode; dst.count = src.count; dst.type = src.type; dst.offset = src.offset
             dst.color.copy(src.color); dst.opacity = src.opacity; dst.lineWidth = src.lineWidth
             dst.depthOffset = src.depthOffset; dst.texture = src.texture; dst.textureLod = src.textureLod
-            dst.texCoordMatrix.copy(src.texCoordMatrix); dst.texCoordAttrib.copy(src.texCoordAttrib)
+            if (src.texture != null) dst.texCoordMatrix.copy(src.texCoordMatrix)
+            dst.texCoordAttrib.copy(src.texCoordAttrib)
         }
     }
 
@@ -108,11 +110,11 @@ open class DrawShapeState internal constructor() {
         texCoordAttrib.size = 0
         texCoordAttrib.offset = 0
         primCount = 0
-        for (idx in 0 until MAX_DRAW_ELEMENTS) prims[idx].texture = null
+        for (idx in prims.indices) prims[idx].texture = null
     }
 
     open fun drawElements(mode: Int, count: Int, type: Int, offset: Int) {
-        val prim = prims[primCount++]
+        val prim = nextPrim(primCount++)
         prim.mode = mode
         prim.count = count
         prim.type = type
@@ -127,6 +129,12 @@ open class DrawShapeState internal constructor() {
         prim.texCoordAttrib.copy(texCoordAttrib)
     }
 
+    private fun nextPrim(index: Int): DrawElements {
+        if (index < prims.size) return prims[index]
+        if (index >= MAX_DRAW_ELEMENTS) throw IndexOutOfBoundsException("At most $MAX_DRAW_ELEMENTS draw elements")
+        return DrawElements().also { prims.add(it) }
+    }
+
     internal open class DrawElements {
         var mode = 0
         var count = 0
@@ -138,7 +146,9 @@ open class DrawShapeState internal constructor() {
         var depthOffset = 0.0
         var texture: Texture? = null
         var textureLod = 0
-        val texCoordMatrix = Matrix3()
+        private var texCoordMatrixOrNull: Matrix3? = null
+        // Read only for a textured element, so made on the first one: most shapes draw untextured
+        val texCoordMatrix get() = texCoordMatrixOrNull ?: Matrix3().also { texCoordMatrixOrNull = it }
         val texCoordAttrib = VertexAttrib()
     }
 
