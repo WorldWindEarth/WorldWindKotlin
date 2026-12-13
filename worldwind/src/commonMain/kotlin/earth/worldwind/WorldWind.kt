@@ -565,6 +565,7 @@ open class WorldWind @JvmOverloads constructor(
 
         // Accumulate the Drawables in the frame's drawable queue and drawable terrain data structures.
         rc.uploadQueue = frame.uploadQueue
+        rc.gpuUploads = frame.gpuUploads
         rc.drawableQueue = frame.drawableQueue
         rc.drawableTerrain = frame.drawableTerrain
         rc.pickedObjects = frame.pickedObjects
@@ -613,6 +614,9 @@ open class WorldWind @JvmOverloads constructor(
             frame.surfaceOverlayProgram = rc.getShaderProgram { SurfaceOverlayProgram() }
             computeTerrainOverlayUvMatrices(frame)
         }
+
+        // Keep frames coming while budgeted GPU uploads remain.
+        if (!pickMode && dc.uploadScheduler.hasPendingUploads) rc.requestRedraw()
 
         // Propagate redraw requests submitted during rendering.
         val isRedrawRequested = !pickMode && rc.isRedrawRequested
@@ -711,6 +715,7 @@ open class WorldWind @JvmOverloads constructor(
 
         // Process the drawables in the frame's drawable queue and drawable terrain data structures.
         dc.uploadQueue = frame.uploadQueue
+        dc.gpuUploads = frame.gpuUploads
         dc.drawableQueue = frame.drawableQueue
         dc.drawableTerrain = frame.drawableTerrain
         dc.pickedObjects = frame.pickedObjects
@@ -735,7 +740,12 @@ open class WorldWind @JvmOverloads constructor(
         renderResourceCache.releaseEvictedResources(dc)
 
         // Snapshot upload stall for next frame's render-thread throttle feedback.
-        if (drawStart != null) rc.lastGLFrameWorkNanos = drawStart.elapsedNow().inWholeNanoseconds
+        if (drawStart != null) {
+            val frameWork = drawStart.elapsedNow().inWholeNanoseconds
+            rc.lastGLFrameWorkNanos = frameWork
+            // Size the next frame's upload budget from this frame's GL work.
+            dc.uploadScheduler.endFrame(frameWork)
+        }
 
         // Mark the end of a frame draw.
         if (!pickMode) frameMetrics?.endDrawing(dc)

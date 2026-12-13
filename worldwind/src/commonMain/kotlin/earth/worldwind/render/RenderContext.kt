@@ -203,6 +203,7 @@ open class RenderContext {
      */
     val sightlineBounds = mutableListOf<BoundingSphere>()
     var uploadQueue : UploadQueue? = null
+    var gpuUploads: MutableList<GpuUpload>? = null
     var drawableQueue: DrawableQueue? = null
     var drawableTerrain: DrawableQueue? = null
     var pickedObjects: PickedObjectList? = null
@@ -265,6 +266,7 @@ open class RenderContext {
         frustum.setToUnitFrustum()
         sightlineBounds.clear()
         uploadQueue = null
+        gpuUploads = null
         drawableQueue = null
         drawableTerrain = null
         pickedObjects = null
@@ -558,6 +560,19 @@ open class RenderContext {
         } else {
             onUploaded?.invoke()
         }
+    }
+
+    /**
+     * Asks for [upload] to run ahead of drawing, under the GL thread's per-frame time budget
+     * (see [earth.worldwind.draw.GpuUploadScheduler]). Request it again every frame it is still
+     * needed, and draw a fallback until [GpuUpload.isUploadComplete] reads true. Requests a
+     * redraw, so the next frame can renew the request and see the upload finish. Pick frames
+     * ignore requests.
+     */
+    fun requestGpuUpload(upload: GpuUpload) {
+        if (isPickMode || upload.isUploadComplete) return
+        gpuUploads?.add(upload)
+        requestRedraw()
     }
 
     fun offerBackgroundDrawable(drawable: Drawable) {

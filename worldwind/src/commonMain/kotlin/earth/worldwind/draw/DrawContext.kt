@@ -9,16 +9,18 @@ import earth.worldwind.layer.shadow.ShadowState
 import earth.worldwind.layer.sightline.SightlineState
 import earth.worldwind.render.Color
 import earth.worldwind.render.Framebuffer
+import earth.worldwind.render.GpuUpload
 import earth.worldwind.render.MultisampleFramebuffer
 import earth.worldwind.render.Texture
 import earth.worldwind.render.buffer.BufferObject
-import earth.worldwind.util.Logger.WARN
-import earth.worldwind.util.Logger.logMessage
 import earth.worldwind.render.buffer.BufferPool
 import earth.worldwind.render.program.DepthToColorProgram
+import earth.worldwind.util.Logger.WARN
+import earth.worldwind.util.Logger.logMessage
 import earth.worldwind.util.LruMemoryCache
 import earth.worldwind.util.NumericArray
 import earth.worldwind.util.kgl.*
+import kotlin.time.TimeSource
 
 /** A composited surface-shape RTT texture plus the shape-set content hash it was rendered for, so a
  *  terrain tile can keep reusing its last complete texture until its shapes change AND finish uploading. */
@@ -167,6 +169,10 @@ open class DrawContext(val gl: Kgl) {
 //    val infiniteProjection = Matrix4()
     val screenProjection = Matrix4()
     var uploadQueue: UploadQueue? = null
+    /** This frame's upload requests, handed to [uploadScheduler]. */
+    var gpuUploads: List<GpuUpload>? = null
+    /** Runs GPU uploads under a per-frame time budget; lives across frames. */
+    val uploadScheduler = GpuUploadScheduler()
     var drawableQueue: DrawableQueue? = null
     var drawableTerrain: DrawableQueue? = null
     var pickedObjects: PickedObjectList? = null
@@ -612,6 +618,7 @@ open class DrawContext(val gl: Kgl) {
         screenProjection.setToIdentity()
 //        infiniteProjection.setToIdentity()
         uploadQueue = null
+        gpuUploads = null
         drawableQueue = null
         drawableTerrain = null
         pickedObjects = null
@@ -677,9 +684,22 @@ open class DrawContext(val gl: Kgl) {
         bufferPool.contextLost()
         texturesCache.clear()
         surfaceShapeTiles.clear()
+        uploadScheduler.clear()
     }
 
-    fun uploadBuffers() = uploadQueue?.processUploads(this)
+    /** Uploads the frame's queued buffers, which drawables use this frame, and charges their time to the upload budget. */
+    fun uploadBuffers() {
+        val queue = uploadQueue ?: return
+        if (queue.count == 0) return
+        val start = TimeSource.Monotonic.markNow()
+        queue.processUploads(this)
+        uploadScheduler.chargeImmediate(start.elapsedNow().inWholeNanoseconds)
+    }
+
+    /** Runs budgeted GPU uploads requested by the render phase. Non-pick frames only. */
+    fun processGpuUploads() {
+        if (!isPickMode) uploadScheduler.processUploads(this, gpuUploads ?: emptyList())
+    }
 
     fun peekDrawable() = drawableQueue?.peekDrawable()
 

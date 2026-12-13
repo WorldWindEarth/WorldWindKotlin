@@ -10,6 +10,7 @@ import earth.worldwind.geom.Vec2
 import earth.worldwind.geom.Vec3
 import earth.worldwind.geom.Viewport
 import earth.worldwind.layer.shadow.ShadowState
+import earth.worldwind.render.GpuUpload
 import earth.worldwind.render.program.DepthToColorProgram
 import earth.worldwind.render.program.SurfaceOverlayProgram
 import earth.worldwind.util.Pool
@@ -49,6 +50,8 @@ open class Frame {
     var surfaceOverlayProgram: SurfaceOverlayProgram? = null
 //    val infiniteProjection = Matrix4()
     val uploadQueue = UploadQueue()
+    /** Uploads the render phase asked to run ahead of drawing; see [earth.worldwind.draw.GpuUploadScheduler]. */
+    val gpuUploads = ArrayList<GpuUpload>()
     val drawableQueue = DrawableQueue()
     val drawableTerrain = DrawableQueue()
     var pickedObjects: PickedObjectList? = null
@@ -81,6 +84,7 @@ open class Frame {
         surfaceOverlayProgram = null
 //        infiniteProjection.setToIdentity()
         uploadQueue.clearUploads()
+        gpuUploads.clear()
         drawableQueue.clearDrawables()
         drawableTerrain.clearDrawables()
         pickedObjects?.let { pickDeferred?.complete(it) } // Complete deferred pick if available

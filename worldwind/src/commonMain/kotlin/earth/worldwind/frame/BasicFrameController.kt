@@ -123,6 +123,7 @@ open class BasicFrameController: FrameController {
         setViewport(dc)
         clearFrame(dc)
         uploadBuffers(dc)
+        processGpuUploads(dc)
         // Pre-bind the 1×1 default 2D texture to every unit any sampler2D in the codebase
         // could resolve to. macOS Core profile prints a one-shot UNSUPPORTED warning on
         // the first draw it sees with a sampler bound to an empty unit; the warning is
@@ -160,6 +161,10 @@ open class BasicFrameController: FrameController {
 
     protected open fun uploadBuffers(dc: DrawContext) {
         dc.uploadBuffers()
+    }
+
+    protected open fun processGpuUploads(dc: DrawContext) {
+        dc.processGpuUploads()
     }
 
     protected open fun drawDrawables(dc: DrawContext) {
