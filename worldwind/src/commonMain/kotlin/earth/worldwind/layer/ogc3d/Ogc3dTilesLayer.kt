@@ -1,8 +1,6 @@
 package earth.worldwind.layer.ogc3d
 
 import earth.worldwind.WorldWind
-import earth.worldwind.draw.DrawContext
-import earth.worldwind.draw.Drawable
 import earth.worldwind.formats.gltf.GlbReader
 import earth.worldwind.formats.gltf.GltfModel
 import earth.worldwind.formats.gltf.GltfReader
@@ -77,7 +75,6 @@ import kotlin.concurrent.Volatile
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Instant
-import kotlin.time.TimeSource
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -554,29 +551,17 @@ open class Ogc3dTilesLayer(
             }
         }
         if (uploaded >= adaptiveInstallCap) stoppedAtBudget = true
-        // Deadline-bounded eager-bind batch; the rest carries over to following frames.
-        // Binding every fresh texture in one frame stalled the GL thread 20-150 ms in city
-        // scenes - a single 2048 mipmapped texture is ~21 MB of glTexImage2D. The batch
-        // over-provisions candidates and the DRAWABLE stops at [EAGER_BIND_DEADLINE_NANOS]
-        // measured on the GL thread itself — upload cost is dominated by per-texture driver
-        // allocation on some GPUs (Adreno kgsl), which a bytes-per-ms model mispredicts.
-        // Keys stay queued until their texture is observed created, so a deadline cutoff is
-        // retried next frame; keys (not Texture refs) so an eviction while pending is a
-        // skip, not a resurrected orphan GL texture.
-        while (pendingEagerBinds.isNotEmpty()) {
-            val texture = rc.renderResourceCache[pendingEagerBinds.first()] as? Texture
-            if (texture != null && !texture.isTextureCreated) break
-            pendingEagerBinds.removeFirst() // bound on a previous frame, or evicted
-        }
-        if (pendingEagerBinds.isNotEmpty()) {
-            val batch = ArrayList<Texture>(EAGER_BIND_BATCH_MAX)
-            for (key in pendingEagerBinds) {
-                val texture = rc.renderResourceCache[key] as? Texture ?: continue
-                if (texture.isTextureCreated) continue
-                batch.add(texture)
-                if (batch.size >= EAGER_BIND_BATCH_MAX) break
-            }
-            if (batch.isNotEmpty()) rc.offerBackgroundDrawable(TextureEagerBindDrawable(batch))
+        // Fresh textures upload ahead of drawing through the GL thread's time-budgeted
+        // scheduler (see GpuUploadScheduler): a 2048 texture is ~16-21 MB of glTexImage2D,
+        // 10-64 ms on Adreno, so uploading them on first draw stalled the GL thread 20-150 ms.
+        // Tiles stay unselectable until their textures are created (MeshContent.isResourcesLoaded),
+        // so the coarser ancestor draws meanwhile. Requests are renewed every frame until the
+        // texture is created or evicted; keys, not Texture refs, so an eviction while pending
+        // is a skip, not a resurrected orphan GL texture.
+        val cache = rc.renderResourceCache
+        pendingEagerBinds.removeAll { key ->
+            val texture = cache[key] as? Texture
+            if (texture == null || texture.isTextureCreated) true else { rc.requestGpuUpload(texture); false }
         }
         // Redraw if we installed new content this frame OR if we hit the cap with entries
         // still pending OR if eager binds carried over — without it, an idle camera could
@@ -588,27 +573,10 @@ open class Ogc3dTilesLayer(
     private var ewmaGLFrameWorkMs: Double = 0.0
     private var adaptiveInstallCap: Int = INITIAL_INSTALL_CAP
 
-    /** RR-cache keys of freshly-installed textures awaiting their first GL bind; drained a
-     *  deadline-bounded batch per frame by [drainPendingMeshUploads]. A key leaves the queue
+    /** RR-cache keys of freshly-installed textures awaiting their GPU upload; requested from
+     *  the upload scheduler every frame by [drainPendingMeshUploads]. A key leaves the queue
      *  only once its texture is observed created (or evicted). Render thread only. */
     private val pendingEagerBinds = ArrayDeque<Any>()
-
-    /** Force-binds freshly-cached textures so their first [Texture.allocTexImage] runs
-     *  off the draw path, recycling the CPU-side Bitmap that would otherwise sit in Android
-     *  native heap until the tile happens to draw. Stops once [EAGER_BIND_DEADLINE_NANOS]
-     *  of GL-thread time elapses — the deadline check runs AFTER each bind, so at least one
-     *  texture uploads per frame and the overshoot is bounded by a single texture. Unbound
-     *  leftovers stay in [pendingEagerBinds] and retry next frame. */
-    private class TextureEagerBindDrawable(private val textures: List<Texture>) : Drawable {
-        override fun draw(dc: DrawContext) {
-            val start = TimeSource.Monotonic.markNow()
-            for (texture in textures) {
-                texture.bindTexture(dc)
-                if (start.elapsedNow().inWholeNanoseconds >= EAGER_BIND_DEADLINE_NANOS) break
-            }
-        }
-        override fun recycle() {}
-    }
 
     /** Standard-ECEF → WorldWind-Y-up permutation. Pre-multiplied into every tileset's
      *  root transform so 3D Tiles bounding spheres land on the right side of the globe.
@@ -1341,16 +1309,6 @@ open class Ogc3dTilesLayer(
         private const val INITIAL_INSTALL_CAP: Int = 2
         private const val MIN_INSTALL_CAP: Int = 1
         private const val MAX_INSTALL_CAP: Int = 8
-
-        /** GL-thread time one eager-bind batch may take, measured inside the batch drawable
-         *  itself (3 ms — sub-half-vsync at 120 Hz). Wall-clock deadline rather than a byte
-         *  budget: on drivers that allocate GPU memory per glTexImage2D (Adreno kgsl) the
-         *  upload cost is per-texture, not per-byte, and a throughput model overshoots. */
-        private const val EAGER_BIND_DEADLINE_NANOS: Long = 3_000_000L
-
-        /** Max textures offered to one eager-bind batch. The deadline is the real limiter;
-         *  this only bounds the candidate list when the queue is deep. */
-        private const val EAGER_BIND_BATCH_MAX: Int = 16
 
         /** Pending-upload channel capacity. Back-pressures parsers when uploads can't keep
          *  up. Each in-flight prep retains a decoded bitmap + combined-vertex bytes (~5 MB
