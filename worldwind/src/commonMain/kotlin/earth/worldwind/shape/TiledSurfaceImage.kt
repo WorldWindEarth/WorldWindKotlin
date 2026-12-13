@@ -143,9 +143,14 @@ open class TiledSurfaceImage(tileFactory: TileFactory, levelSet: LevelSet): Abst
         val currentAncestorTile = ancestorTile
         val currentAncestorTexture = ancestorTexture
         getTexture(rc, tile, retrieveTopLevelTiles && retrieveCurrentLevel)?.let { tileTexture ->
-            // tile has a texture; use it as a fallback tile for descendants
-            ancestorTile = tile
-            ancestorTexture = tileTexture
+            // tile has a texture; use it as a fallback tile for descendants once it is on the GPU, since drawing it
+            // before then would upload it inside the draw pass, outside the upload budget
+            if (tileTexture.isTextureCreated) {
+                ancestorTile = tile
+                ancestorTexture = tileTexture
+            } else {
+                rc.requestGpuUpload(tileTexture)
+            }
         }
         // each tile has a cached size of 1, recursively process the tile's children
         val children = tile.subdivideToCache(tileFactory, tileCache, 4)
@@ -155,12 +160,24 @@ open class TiledSurfaceImage(tileFactory: TileFactory, levelSet: LevelSet): Abst
     }
 
     protected open fun addTile(rc: RenderContext, tile: ImageTile) {
-        val texture = getTexture(rc, tile)
+        var texture = getTexture(rc, tile)
         val ancestorTile = ancestorTile
         val ancestorTexture = ancestorTexture
         val imageSource = tile.imageSource
         val absentResourceList = rc.renderResourceCache.absentResourceList
         val opacity = if (rc.isPickMode) 1f else rc.currentLayer.opacity
+        val canUseAncestor = ancestorTile != null && ancestorTexture != null && (
+            // Use ancestor tile if it is allowed or previous level tile is still loading
+            useAncestorTileTexture || tile.level.levelNumber - ancestorTile.level.levelNumber <= 1
+                    && imageSource != null && !absentResourceList.isResourceAbsent(imageSource.hashCode())
+        )
+        // A texture not yet on the GPU uploads through the time-budgeted scheduler while the ancestor stands in
+        // (pick frames use the ancestor without uploading). With no ancestor to show, drawing it at once (charged
+        // to the budget) beats showing nothing.
+        if (texture != null && !texture.isTextureCreated && canUseAncestor) {
+            rc.requestGpuUpload(texture)
+            texture = null
+        }
         if (texture != null) {
             // use the tile's own texture
             val pool = rc.getDrawablePool(DrawableSurfaceTexture.KEY)
@@ -168,11 +185,7 @@ open class TiledSurfaceImage(tileFactory: TileFactory, levelSet: LevelSet): Abst
                 activeProgram, tile.sector, opacity, texture, texture.coordTransform, rc.globe.offset
             )
             rc.offerSurfaceDrawable(drawable, zOrder)
-        } else if (ancestorTile != null && ancestorTexture != null && (
-            // Use ancestor tile if it is allowed or previous level tile is still loading
-            useAncestorTileTexture || tile.level.levelNumber - ancestorTile.level.levelNumber <= 1
-                    && imageSource != null && !absentResourceList.isResourceAbsent(imageSource.hashCode())
-        )) {
+        } else if (canUseAncestor && ancestorTile != null && ancestorTexture != null) {
             // use the ancestor tile's texture, transformed to fill the tile sector
             ancestorTexCoordMatrix.copy(ancestorTexture.coordTransform)
             ancestorTexCoordMatrix.multiplyByTileTransform(tile.sector, ancestorTile.sector)
