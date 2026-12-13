@@ -5,7 +5,6 @@ import earth.worldwind.util.Logger.ERROR
 import earth.worldwind.util.Logger.logMessage
 import kotlin.concurrent.Volatile
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.time.TimeSource
 
 /**
@@ -21,18 +20,18 @@ import kotlin.time.TimeSource
  * **Budget.** Each frame gets the time left over by the GL thread's other work:
  * [targetFrameNanos] minus the smoothed non-upload GL work of recent frames, kept within
  * [minBudgetNanos]..[maxBudgetNanos]. A device that draws its frame in 4 ms gets the maximum;
- * one already over its frame time gets the minimum.
+ * one already over its frame time gets the minimum. Each frame stands alone: time a frame
+ * does not use is not carried over.
  *
- * **Credit.** Unused budget carries over as credit, up to [maxCreditNanos]. Steps longer than
- * one frame's budget (for example the indivisible GPU memory allocation of a 2048² texture
- * on Adreno) run alone at the start of a frame once enough credit has built up, or, so that
- * shorter steps cannot starve them, after [maxWaitFrames] frames once no debt is left. A step
- * that overruns leaves the credit negative, and the following frames pay it back before any
- * other work runs. Over time, uploads take about the budget on average.
+ * **Steps longer than the budget** (for example the indivisible GPU memory allocation of a
+ * 2048² texture on Adreno) run one at a time, alone in their frame: only when no other step
+ * has run yet in that frame, and then nothing else runs after them. If one was passed over
+ * because shorter steps came first, it goes first in the next frame, so it cannot be starved.
  *
- * **Work that cannot wait.** Uploads that must happen inside the frame (buffer uploads drawn
- * this frame, textures created on their first bind) are charged with [chargeImmediate], so
- * they come out of the same budget.
+ * **Work that cannot wait.** Uploads that must happen in the frame before the scheduler runs
+ * (buffer uploads drawn this frame) are charged with [chargeImmediate] and come out of that
+ * frame's budget. Uploads after it (textures created on their first bind) count as other GL
+ * work, so they shrink later budgets.
  *
  * **Requests.** The render thread requests what it still needs every frame
  * ([earth.worldwind.render.RenderContext.requestGpuUpload]). Started uploads always finish,
@@ -47,19 +46,12 @@ open class GpuUploadScheduler {
     var targetFrameNanos = 16_666_667L
     var minBudgetNanos = 1_000_000L
     var maxBudgetNanos = 8_000_000L
-    /** Credit cap: the longest one-off step that can run without waiting for [maxWaitFrames]. */
-    var maxCreditNanos = 16_000_000L
-    /** Frames a step longer than the budget waits for credit before it runs anyway, as soon as no debt is left. */
-    var maxWaitFrames = 4
 
     /** True while uploads remain; the render thread reads it to keep frames coming. */
     @Volatile var hasPendingUploads = false
         private set
     /** This frame's budget, for tests. */
     var budgetNanos = 4_000_000L
-        private set
-    /** Carried-over budget; negative after an overrun. */
-    var creditNanos = 0L
         private set
     /** True while [processUploads] runs a step, so nested texture creation is not charged twice. */
     var isRunningStep = false
@@ -70,11 +62,14 @@ open class GpuUploadScheduler {
     private val queuedSet = HashSet<GpuUpload>()
     private val estimates = HashMap<Long, Long>()
     private var ewmaOtherWorkNanos = -1L
+    /** Upload time in this frame so far: immediate uploads charged before [processUploads], then its steps. */
     private var spentThisFrame = 0L
+    private var stepNanosThisFrame = 0L
     private var immediateThisFrame = 0L
-    private var oversizedWaitFrames = 0
-    private var oversizedWaiting = false
-    private var waitingUpload: GpuUpload? = null
+    private var stepsThisFrame = 0
+    private var hasProcessedThisFrame = false
+    /** A step longer than the budget that was passed over; it runs first next frame. */
+    private var overdue: GpuUpload? = null
     private val clockOrigin = TimeSource.Monotonic.markNow()
 
     /** Monotonic nanoseconds; tests override it with a fake clock. */
@@ -85,8 +80,10 @@ open class GpuUploadScheduler {
      * non-pick frame, on the GL thread, before drawing.
      */
     open fun processUploads(dc: DrawContext, requests: List<GpuUpload>) {
-        spentThisFrame = 0L
-        creditNanos = min(creditNanos + budgetNanos, maxCreditNanos)
+        hasProcessedThisFrame = true
+        spentThisFrame = immediateThisFrame
+        stepNanosThisFrame = 0L
+        stepsThisFrame = 0
 
         // Unstarted uploads from earlier frames are dropped unless requested again.
         queued.clear()
@@ -100,14 +97,11 @@ open class GpuUploadScheduler {
         if (!isBudgeted) {
             runUnbudgeted(dc)
         } else {
-            oversizedWaiting = false
-            runOverdue(dc)
+            val passedOver = overdue
+            overdue = null
+            if (passedOver != null && !passedOver.isUploadComplete && passedOver in queuedSet) runStep(dc, passedOver)
             runBudgeted(dc, started)
             runBudgeted(dc, queued)
-            if (oversizedWaiting) oversizedWaitFrames++ else {
-                waitingUpload = null
-                oversizedWaitFrames = 0
-            }
         }
         // Uploads that started this frame now live in [started]; keep only the untouched ones here.
         queued.removeAll { it.isUploadComplete || it in started }
@@ -115,22 +109,25 @@ open class GpuUploadScheduler {
         hasPendingUploads = started.isNotEmpty() || queued.isNotEmpty()
     }
 
-    /** Charges upload time spent outside the scheduler (immediate uploads) to the budget. */
+    /**
+     * Charges upload time spent outside the scheduler. Before [processUploads] in a frame it
+     * comes out of that frame's budget; after it, it counts as other GL work.
+     */
     fun chargeImmediate(nanos: Long) {
-        immediateThisFrame += nanos
-        creditNanos = max(creditNanos - nanos, -MAX_DEBT_FACTOR * maxCreditNanos)
+        if (!hasProcessedThisFrame) immediateThisFrame += nanos
     }
 
     /**
-     * Updates the budget from the GL thread's measured frame work. Call once per non-pick
-     * frame, after drawing.
+     * Sizes the next frame's budget from this frame's measured GL work. Call once per
+     * non-pick frame, after drawing.
      */
     open fun endFrame(frameWorkNanos: Long) {
-        val otherWork = max(0L, frameWorkNanos - spentThisFrame - immediateThisFrame)
+        val otherWork = max(0L, frameWorkNanos - stepNanosThisFrame - immediateThisFrame)
         ewmaOtherWorkNanos = if (ewmaOtherWorkNanos < 0) otherWork
         else (otherWork * EWMA_ALPHA + ewmaOtherWorkNanos * (1.0 - EWMA_ALPHA)).toLong()
         budgetNanos = (targetFrameNanos - ewmaOtherWorkNanos).coerceIn(minBudgetNanos, maxBudgetNanos)
         immediateThisFrame = 0L
+        hasProcessedThisFrame = false
     }
 
     /** Forgets all queued work and measurements, for example after a GL context loss. */
@@ -139,9 +136,7 @@ open class GpuUploadScheduler {
         queued.clear()
         queuedSet.clear()
         estimates.clear()
-        creditNanos = 0L
-        oversizedWaitFrames = 0
-        waitingUpload = null
+        overdue = null
         hasPendingUploads = false
     }
 
@@ -164,35 +159,15 @@ open class GpuUploadScheduler {
 
     /** Whether [upload]'s next step, predicted to take [predicted] ns (-1: never measured), may run now. */
     private fun mayRun(upload: GpuUpload, predicted: Long): Boolean {
-        val allowed = when {
-            // Never measured: only as the first step of a frame, so taking the sample costs one frame at most.
-            predicted < 0 -> spentThisFrame == 0L && creditNanos > 0L
-            // Longer than a frame's budget: alone at frame start, once the credit covers it.
-            predicted > budgetNanos -> spentThisFrame == 0L && creditNanos >= min(predicted, maxCreditNanos)
-            // Normal step: within what is left of this frame's budget, and covered by the credit.
-            else -> return spentThisFrame + predicted <= budgetNanos && predicted <= creditNanos
+        // Never measured, or longer than the budget: only as the first step of a frame whose budget immediate
+        // uploads have not used up, so it runs alone. Passed over, it goes first next frame.
+        if (predicted < 0 || predicted > budgetNanos) {
+            if (stepsThisFrame == 0 && spentThisFrame < budgetNanos) return true
+            if (overdue == null) overdue = upload
+            return false
         }
-        if (allowed) {
-            if (upload === waitingUpload) waitingUpload = null
-            oversizedWaitFrames = 0
-        } else {
-            oversizedWaiting = true
-            if (waitingUpload == null) waitingUpload = upload
-        }
-        return allowed
-    }
-
-    /**
-     * Shorter steps earlier in the order take the start of every frame and keep the credit
-     * low, so a step that must run alone could wait forever. After [maxWaitFrames] frames, and
-     * once no debt is left, the upload that has waited longest runs its step first.
-     */
-    private fun runOverdue(dc: DrawContext) {
-        val upload = waitingUpload ?: return
-        if (oversizedWaitFrames < maxWaitFrames || creditNanos < 0L) return
-        waitingUpload = null
-        oversizedWaitFrames = 0
-        if (!upload.isUploadComplete && (upload in started || upload in queuedSet)) runStep(dc, upload)
+        // Within what is left of this frame's budget.
+        return spentThisFrame + predicted <= budgetNanos
     }
 
     private fun runUnbudgeted(dc: DrawContext) {
@@ -219,7 +194,8 @@ open class GpuUploadScheduler {
         }
         val nanos = now() - start
         spentThisFrame += nanos
-        creditNanos = max(creditNanos - nanos, -MAX_DEBT_FACTOR * maxCreditNanos)
+        stepNanosThisFrame += nanos
+        stepsThisFrame++
         val previous = estimates[key]
         estimates[key] = if (previous == null) nanos else (nanos * EWMA_ALPHA + previous * (1.0 - EWMA_ALPHA)).toLong()
         if (!done && upload !in started) started.add(upload)
@@ -228,8 +204,5 @@ open class GpuUploadScheduler {
 
     protected companion object {
         const val EWMA_ALPHA = 0.25
-        /** Debt is kept up to this many credit caps, so one huge immediate upload (a first-frame burst)
-         *  holds budgeted work back for a bounded number of frames. */
-        const val MAX_DEBT_FACTOR = 2L
     }
 }

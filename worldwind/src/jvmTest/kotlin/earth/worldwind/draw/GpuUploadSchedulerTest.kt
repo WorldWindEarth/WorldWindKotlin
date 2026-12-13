@@ -17,13 +17,18 @@ class GpuUploadSchedulerTest {
         override fun now() = clock
     }
 
+    /** Step costs run in the current frame, for per-frame assertions. */
+    private val stepsInFrame = ArrayList<Long>()
+
     /** An upload whose steps cost [stepCosts] nanoseconds on the fake clock. */
     private inner class FakeUpload(vararg val stepCosts: Long) : GpuUpload {
         var steps = 0
         override val isUploadComplete get() = steps >= stepCosts.size
-        override val nextUploadStepKey get() = GpuUpload.uploadStepKey(GpuUpload.STEP_CREATE, stepCosts[steps].toInt() / 1000, 1)
+        override val nextUploadStepKey get() = GpuUpload.uploadStepKey(GpuUpload.STEP_CREATE, (stepCosts[steps] / 1000).toInt(), 1)
         override fun uploadStep(dc: DrawContext): Boolean {
-            scheduler.clock += stepCosts[steps++]
+            val cost = stepCosts[steps++]
+            scheduler.clock += cost
+            stepsInFrame.add(cost)
             return isUploadComplete
         }
     }
@@ -52,21 +57,25 @@ class GpuUploadSchedulerTest {
     }
 
     /** Runs one frame: requests [uploads], processes, and reports [frameWork] of other GL work. */
-    private fun frame(uploads: List<GpuUpload>, frameWork: Long = 0L): Long {
+    private fun frame(uploads: List<GpuUpload>, frameWork: Long = 0L, immediateBefore: Long = 0L): Long {
+        stepsInFrame.clear()
+        if (immediateBefore > 0) scheduler.chargeImmediate(immediateBefore)
         val before = scheduler.clock
         scheduler.processUploads(dc, uploads)
         val spent = scheduler.clock - before
-        scheduler.endFrame(frameWork + spent)
+        scheduler.endFrame(frameWork + spent + immediateBefore)
         return spent
     }
+
+    private fun List<FakeUpload>.pending() = filterNot { it.isUploadComplete }
 
     @Test
     fun fasterStepsFitMoreUploadsIntoTheSameTimeBudget() {
         val fast = List(40) { FakeUpload(1 * ms) }
         val slow = List(40) { FakeUpload(4 * ms) }
-        repeat(5) { frame(fast.filterNot { it.isUploadComplete }) }
+        repeat(5) { frame(fast.pending()) }
         setUp()
-        repeat(5) { frame(slow.filterNot { it.isUploadComplete }) }
+        repeat(5) { frame(slow.pending()) }
         // Fast: 4 per frame. Slow: 1 per frame.
         assertEquals(20, fast.count { it.isUploadComplete })
         assertEquals(5, slow.count { it.isUploadComplete })
@@ -76,9 +85,17 @@ class GpuUploadSchedulerTest {
     fun noFrameSpendsMoreThanTheBudgetOnStepsThatFit() {
         val uploads = List(100) { FakeUpload(1 * ms + 300_000) }
         repeat(30) {
-            val spent = frame(uploads.filterNot { u -> u.isUploadComplete })
+            val spent = frame(uploads.pending())
             assertTrue(spent <= 4 * ms, "frame spent ${spent / 1e6} ms")
         }
+    }
+
+    @Test
+    fun unusedTimeIsNotCarriedOver() {
+        repeat(10) { frame(emptyList()) } // idle frames
+        val uploads = List(50) { FakeUpload(1 * ms) }
+        frame(uploads.take(1)) // measure the step kind
+        assertEquals(4 * ms, frame(uploads.pending()), "an idle stretch earns no extra time")
     }
 
     @Test
@@ -94,32 +111,32 @@ class GpuUploadSchedulerTest {
     }
 
     @Test
-    fun stepsLongerThanTheBudgetRunAloneAndKeepTheAverageWithinBudget() {
-        // A 2048² allocation of 12 ms against a 4 ms budget, then small strips.
-        val uploads = List(8) { FakeUpload(12 * ms, 400_000, 400_000, 400_000, 400_000) }
-        var total = 0L
-        val frames = 60
-        repeat(frames) {
-            val spent = frame(uploads.filterNot { u -> u.isUploadComplete })
-            total += spent
-            // An allocation never shares its frame with another allocation.
-            assertTrue(spent <= 12 * ms + 4 * ms, "frame spent ${spent / 1e6} ms")
+    fun aStepLongerThanTheBudgetRunsAloneInItsFrame() {
+        // 2048² allocations of 12 ms against a 4 ms budget, each followed by small strips.
+        val uploads = List(6) { FakeUpload(12 * ms, 400_000, 400_000, 400_000, 400_000) }
+        var frames = 0
+        while (uploads.pending().isNotEmpty() && frames < 60) {
+            frame(uploads.pending())
+            frames++
+            if (stepsInFrame.any { it > 4 * ms }) assertEquals(1, stepsInFrame.size, "long step shared its frame: $stepsInFrame")
         }
         assertTrue(uploads.all { it.isUploadComplete }, "all uploads finish")
-        assertTrue(total <= frames * 4 * ms + 12 * ms, "average ${total / frames / 1e6} ms per frame")
+        assertTrue(frames <= 2 * uploads.size + 1, "took $frames frames") // allocation frames alternate with strip frames
     }
 
     @Test
     fun shortStepsDoNotStarveALongOne() {
-        val long = FakeUpload(10 * ms)
         val short = List(200) { FakeUpload(1 * ms) }
-        var frames = 0
-        while (!long.isUploadComplete && frames < 20) {
-            // The long one is requested last, so short ones always come first.
-            frame(short.filterNot { it.isUploadComplete } + long)
-            frames++
-        }
-        assertTrue(long.isUploadComplete, "long upload ran within $frames frames")
+        frame(short.take(1)) // short steps are measured
+        val long = FakeUpload(10 * ms)
+        frame(listOf(long)) // the long one is measured
+        val long2 = FakeUpload(10 * ms)
+        // The long one is requested last, so short ones always take the start of the frame.
+        frame(short.pending() + long2)
+        assertTrue(!long2.isUploadComplete)
+        frame(short.pending() + long2)
+        assertTrue(long2.isUploadComplete, "passed over once, it goes first next frame")
+        assertEquals(listOf(10 * ms), stepsInFrame, "and runs alone")
     }
 
     @Test
@@ -143,13 +160,11 @@ class GpuUploadSchedulerTest {
     }
 
     @Test
-    fun immediateUploadsComeOutOfTheSameBudget() {
+    fun immediateUploadsBeforeTheStepsComeOutOfThatFramesBudget() {
         val uploads = List(20) { FakeUpload(1 * ms) }
-        frame(uploads) // measure: 4 uploads run
-        scheduler.chargeImmediate(8 * ms) // e.g. buffers drawn this frame
-        assertEquals(0L, frame(uploads.filterNot { it.isUploadComplete }), "debt of 4 ms after this frame's 4 ms credit")
-        assertEquals(0L, frame(uploads.filterNot { it.isUploadComplete }), "debt repaid, credit 0")
-        assertEquals(4 * ms, frame(uploads.filterNot { it.isUploadComplete }))
+        frame(uploads.take(1)) // measure
+        assertEquals(1 * ms, frame(uploads.pending(), immediateBefore = 3 * ms))
+        assertEquals(4 * ms, frame(uploads.pending()), "the next frame has its full budget again")
     }
 
     @Test
