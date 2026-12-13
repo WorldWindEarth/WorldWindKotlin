@@ -2,6 +2,7 @@ package earth.worldwind.render.image
 
 import android.graphics.Bitmap
 import android.opengl.GLES20
+import android.opengl.GLUtils
 import earth.worldwind.draw.DrawContext
 import earth.worldwind.render.GpuUpload
 import earth.worldwind.render.Texture
@@ -22,14 +23,17 @@ import kotlin.math.min
  *    same tablet, against 12-64 ms for the whole texture in one `glTexImage2D`.
  *
  * [isTextureCreated] stays false until the last strip lands, so nothing draws a partial
- * texture. The pixels are copied out of the decoded [Bitmap] on the decoding (background)
- * thread, so the GL thread never converts them. No mipmaps: 3D-tile textures never had any.
+ * texture. The decoded [Bitmap] is split into strip bitmaps on the decoding (background)
+ * thread. They keep their pixels in native memory, like any Bitmap: a copy into a direct
+ * ByteBuffer would put 16 MB per 2048² texture on the Java heap, and in a c4ds zoom that
+ * left the main thread waiting 50 ms to 1.1 s for the garbage collector in many frames.
+ * No mipmaps: 3D-tile textures never had any.
  */
 class StagedBitmapTexture private constructor(
-    width: Int, height: Int, private var pixels: ByteBuffer?,
+    width: Int, height: Int, private var strips: Array<Bitmap?>?,
 ) : Texture(width, height, GL_RGBA, GL_UNSIGNED_BYTE) {
     private var allocated = false
-    private var nextRow = 0
+    private var nextStrip = 0
     private var complete = false
 
     init {
@@ -42,32 +46,34 @@ class StagedBitmapTexture private constructor(
 
     override val nextUploadStepKey get() =
         if (!isAllocated) GpuUpload.uploadStepKey(GpuUpload.STEP_ALLOCATE, width, height)
-        else GpuUpload.uploadStepKey(GpuUpload.STEP_STRIP, width, min(STRIP_ROWS, height - nextRow))
+        else GpuUpload.uploadStepKey(GpuUpload.STEP_STRIP, width, min(STRIP_ROWS, height - nextStrip * STRIP_ROWS))
 
     override fun uploadStep(dc: DrawContext): Boolean {
         if (isTextureCreated) return true
-        val px = pixels ?: return true // released, nothing left to upload
+        val strips = strips ?: return true // released, nothing left to upload
         val previous = dc.currentTexture
         try {
             if (!isAllocated) {
                 allocated = true
-                nextRow = 0
+                nextStrip = 0
                 name = dc.gl.createTexture()
                 dc.gl.bindTexture(GL_TEXTURE_2D, name)
                 GLES20.glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, null)
-                px.position(0)
-                GLES20.glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, px)
+                TOUCH_TEXEL.position(0)
+                GLES20.glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, TOUCH_TEXEL)
                 return false
             }
             dc.gl.bindTexture(GL_TEXTURE_2D, name)
-            val rows = min(STRIP_ROWS, height - nextRow)
-            px.position(nextRow * width * 4)
-            GLES20.glTexSubImage2D(GL_TEXTURE_2D, 0, 0, nextRow, width, rows, GL_RGBA, GL_UNSIGNED_BYTE, px)
-            nextRow += rows
-            if (nextRow < height) return false
+            val strip = strips[nextStrip]
+            if (strip != null) {
+                GLUtils.texSubImage2D(GL_TEXTURE_2D, 0, 0, nextStrip * STRIP_ROWS, strip)
+                strip.recycle()
+                strips[nextStrip] = null
+            }
+            if (++nextStrip < strips.size) return false
             setTexParameters(dc)
             complete = true
-            pixels = null // the GPU copy is the only one now
+            this.strips = null // the GPU copy is the only one now
             return true
         } finally {
             dc.gl.bindTexture(GL_TEXTURE_2D, previous)
@@ -80,7 +86,7 @@ class StagedBitmapTexture private constructor(
     }
 
     override fun bindTexture(dc: DrawContext): Boolean {
-        if (!complete && pixels != null) createTextureCharged(dc)
+        if (!complete && strips != null) createTextureCharged(dc)
         return super.bindTexture(dc)
     }
 
@@ -88,7 +94,8 @@ class StagedBitmapTexture private constructor(
 
     override fun release(dc: DrawContext) {
         super.release(dc)
-        pixels = null
+        strips?.forEach { it?.recycle() }
+        strips = null
         allocated = false
         complete = false
     }
@@ -98,13 +105,19 @@ class StagedBitmapTexture private constructor(
         /** Textures with fewer pixels upload in one call, as a [BitmapTexture]. */
         const val MIN_STAGED_PIXELS = 1024 * 1024
 
-        /** Copies [bitmap]'s pixels (ARGB_8888 is stored as RGBA bytes) and recycles it; null if not eligible. */
+        /** One texel for the allocation step's touch; GL thread only. */
+        private val TOUCH_TEXEL: ByteBuffer = ByteBuffer.allocateDirect(4).order(ByteOrder.nativeOrder())
+
+        /** Splits [bitmap] into [STRIP_ROWS]-row strip bitmaps and recycles it; null if not eligible. Call off the GL thread. */
         fun fromBitmap(bitmap: Bitmap): StagedBitmapTexture? {
             if (bitmap.config != Bitmap.Config.ARGB_8888 || bitmap.width * bitmap.height < MIN_STAGED_PIXELS) return null
-            val buffer = ByteBuffer.allocateDirect(bitmap.byteCount).order(ByteOrder.nativeOrder())
-            bitmap.copyPixelsToBuffer(buffer)
-            buffer.position(0)
-            val texture = StagedBitmapTexture(bitmap.width, bitmap.height, buffer)
+            val count = (bitmap.height + STRIP_ROWS - 1) / STRIP_ROWS
+            if (count < 2) return null // nothing to split; createBitmap could also return the source itself
+            val strips = Array<Bitmap?>(count) { i ->
+                val top = i * STRIP_ROWS
+                Bitmap.createBitmap(bitmap, 0, top, bitmap.width, min(STRIP_ROWS, bitmap.height - top))
+            }
+            val texture = StagedBitmapTexture(bitmap.width, bitmap.height, strips)
             bitmap.recycle()
             return texture
         }
