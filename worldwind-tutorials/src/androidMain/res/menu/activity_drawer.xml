@@ -182,6 +182,10 @@
             android:id="@+id/nav_analytic_surface_activity"
             android:icon="@drawable/ic_tut_scatter"
             android:title="@string/title_analytic_surface"/>
+        <item
+            android:id="@+id/nav_terrain_profile_activity"
+            android:icon="@drawable/ic_tut_terrain"
+            android:title="@string/title_terrain_profile"/>
 
         <!-- 3D models & formats -->
         <item

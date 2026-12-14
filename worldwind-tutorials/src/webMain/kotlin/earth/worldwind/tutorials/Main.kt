@@ -218,6 +218,7 @@ fun main() {
             }),
             "Elevation Heatmap" to ElevationHeatmapTutorial(wwd.engine),
             "Analytic Surfaces" to AnalyticSurfaceTutorial(wwd.engine),
+            "Terrain Profile" to TerrainProfileTutorial(wwd.engine),
             // 3D models & formats
             "COLLADA" to ColladaTutorial(wwd.engine).also { tutorial ->
                 mainScope.launch {

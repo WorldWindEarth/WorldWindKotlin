@@ -20,6 +20,7 @@ import earth.worldwind.gesture.TouchEvent.Companion.ACTION_MOVE
 import earth.worldwind.gesture.TouchEvent.Companion.ACTION_UP
 import earth.worldwind.layer.ViewControlsLayer
 import earth.worldwind.layer.WorldMapLayer
+import earth.worldwind.layer.profile.TerrainProfileLayer
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.ExportObjCClass
@@ -152,6 +153,41 @@ open class BasicWorldWindowController(
         }
     }
 
+    private var isProfileTouch = false
+    private var profileDownX = 0.0
+    private var profileDownY = 0.0
+    private val terrainProfileLayer get() = engine.layers.filterIsInstance<TerrainProfileLayer>().firstOrNull { it.isEnabled }
+
+    /** A touch that starts on the profile graph stays with it until it lifts; dragging moves the picked point. */
+    private fun handleTerrainProfile(event: TouchEvent): Boolean {
+        val x = event.getX(event.actionIndex).toDouble()
+        val y = event.getY(event.actionIndex).toDouble()
+        val viewportH = engine.viewport.height
+        when (event.actionMasked) {
+            ACTION_DOWN -> {
+                profileDownX = x
+                profileDownY = y
+                isProfileTouch = terrainProfileLayer?.handleClick(x, y, viewportH) == true
+                if (isProfileTouch) wwd.requestRedraw()
+            }
+            ACTION_MOVE -> if (isProfileTouch) {
+                if (terrainProfileLayer?.handleHover(x, y, viewportH, engine) == true) wwd.requestRedraw()
+            }
+            ACTION_UP, ACTION_CANCEL -> if (isProfileTouch) {
+                isProfileTouch = false
+                return true
+            } else if (event.actionMasked == ACTION_UP) {
+                // A tap elsewhere moves a profile that follows the cursor, as there is no hover on touch.
+                val dx = x - profileDownX
+                val dy = y - profileDownY
+                if (dx * dx + dy * dy < 100.0 && terrainProfileLayer?.handleHover(x, y, viewportH, engine) == true) {
+                    wwd.requestRedraw()
+                }
+            }
+        }
+        return isProfileTouch
+    }
+
     override fun onTouchEvent(event: TouchEvent): Boolean {
         if (event.actionMasked == ACTION_DOWN) {
             val (vcl, wml) = findHudLayers()
@@ -159,6 +195,7 @@ open class BasicWorldWindowController(
             hudWorldMapLayer = wml
         }
         if (handleViewControls(event)) return true
+        if (handleTerrainProfile(event)) return true
         if (handleWorldMap(event)) return true
         var handled = false
         for (recognizer in allRecognizers) handled = handled or recognizer.onTouchEvent(event)

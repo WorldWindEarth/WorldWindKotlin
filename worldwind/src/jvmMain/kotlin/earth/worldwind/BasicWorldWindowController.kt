@@ -3,6 +3,7 @@ package earth.worldwind
 import earth.worldwind.gesture.FrameScheduler
 import earth.worldwind.layer.ViewControlsLayer
 import earth.worldwind.layer.WorldMapLayer
+import earth.worldwind.layer.profile.TerrainProfileLayer
 import java.awt.event.MouseEvent
 import java.awt.event.MouseWheelEvent
 import kotlin.math.cos
@@ -18,6 +19,7 @@ open class BasicWorldWindowController(
     override val engine get() = wwd.engine
     protected val viewControlsLayer get() = engine.layers.filterIsInstance<ViewControlsLayer>().firstOrNull()
     protected val worldMapLayer get() = engine.layers.filterIsInstance<WorldMapLayer>().firstOrNull()
+    protected val terrainProfileLayer get() = engine.layers.filterIsInstance<TerrainProfileLayer>().firstOrNull { it.isEnabled }
     protected var vcRepeatTimer: Timer? = null
     private var vcCurrentX = 0.0
     private var vcCurrentY = 0.0
@@ -85,8 +87,23 @@ open class BasicWorldWindowController(
         return false
     }
 
+    private fun handleTerrainProfile(event: MouseEvent): Boolean {
+        val layer = terrainProfileLayer ?: return false
+        val p = wwd.viewportCoordinates(event.x, event.y)
+        return when (event.id) {
+            MouseEvent.MOUSE_PRESSED -> event.button == MouseEvent.BUTTON1 &&
+                layer.handleClick(p.x, p.y, wwd.engine.viewport.height).also { if (it) wwd.requestRedraw() }
+            MouseEvent.MOUSE_MOVED -> {
+                if (layer.handleHover(p.x, p.y, wwd.engine.viewport.height, wwd.engine)) wwd.requestRedraw()
+                false
+            }
+            else -> false
+        }
+    }
+
     override fun onMouseEvent(event: MouseEvent): Boolean {
         if (handleViewControls(event)) return true
+        if (handleTerrainProfile(event)) return true
         when (event.id) {
             MouseEvent.MOUSE_PRESSED -> {
                 if (event.button != MouseEvent.BUTTON1 && event.button != MouseEvent.BUTTON3) return false
