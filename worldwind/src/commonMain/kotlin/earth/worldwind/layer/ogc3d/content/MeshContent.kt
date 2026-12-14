@@ -63,6 +63,22 @@ class MeshContent internal constructor(
         for (submesh in list) submesh.baseColorTexture?.let { if (!it.isUploadComplete) rc.requestGpuUpload(it) }
     }
 
+    /** True when a base-color texture upload failed: its pixels are gone, so the tile can never draw it. */
+    fun isTextureUploadFailed(): Boolean {
+        val list = submeshes ?: return false
+        for (submesh in list) if (submesh.baseColorTexture?.isUploadFailed == true) return true
+        return false
+    }
+
+    /** Drops the failed textures from the RR cache, which releases their GL objects. */
+    fun removeFailedTextures(rc: RenderContext) {
+        val list = submeshes ?: return
+        for (submesh in list) {
+            val key = submesh.baseColorTextureKey ?: continue
+            if (submesh.baseColorTexture?.isUploadFailed == true) rc.renderResourceCache.remove(key)
+        }
+    }
+
     /** True iff every submesh's resources are still RR-cache-resident (uploaded or not).
      *  False means eviction took the data — content must be re-fetched. */
     fun isCacheResident(rc: RenderContext): Boolean {

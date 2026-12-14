@@ -362,6 +362,18 @@ open class Ogc3dTilesLayer(
                 // legitimately waits several frames for its time-budgeted GPU uploads, and
                 // discarding it here would refetch every tile once per frame until its
                 // textures were uploaded (churn + LoD flicker).
+                // A failed texture upload freed its pixels: refetch the tile once, then latch it FAILED like a
+                // failed fetch, so a texture that never uploads neither hides the tile for good nor refetches forever.
+                content is MeshContent && content.isTextureUploadFailed() -> {
+                    content.removeFailedTextures(rc)
+                    tile.content = null
+                    if (textureRetriedTiles.add(tile)) {
+                        tile.loadState = Tile3d.LoadState.UNLOADED
+                        hasUnloadedRequests = true
+                    } else {
+                        tile.loadState = Tile3d.LoadState.FAILED
+                    }
+                }
                 content is MeshContent -> if (content.isCacheResident(rc)) {
                     content.touchCache(rc)
                     occupiedBytes += content.gpuByteCount
@@ -597,6 +609,9 @@ open class Ogc3dTilesLayer(
      *  the upload scheduler every frame by [drainPendingMeshUploads]. A key leaves the queue
      *  once its upload is complete (uploaded or failed) or its texture is evicted. Render thread only. */
     private val pendingTextureUploads = ArrayDeque<Any>()
+
+    /** Tiles already refetched once after a failed texture upload; another failure latches them FAILED. Render thread only. */
+    private val textureRetriedTiles = HashSet<Tile3d>()
 
     /** Standard-ECEF → WorldWind-Y-up permutation. Pre-multiplied into every tileset's
      *  root transform so 3D Tiles bounding spheres land on the right side of the globe.
