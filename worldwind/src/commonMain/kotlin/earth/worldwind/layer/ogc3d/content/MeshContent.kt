@@ -56,6 +56,13 @@ class MeshContent internal constructor(
         return true
     }
 
+    /** Requests the GPU upload of every base-color texture still waiting for one (see
+     *  [RenderContext.requestGpuUpload]); the tile becomes selectable once they are uploaded. */
+    fun requestTextureUploads(rc: RenderContext) {
+        val list = submeshes ?: return
+        for (submesh in list) submesh.baseColorTexture?.let { if (!it.isUploadComplete) rc.requestGpuUpload(it) }
+    }
+
     /** True iff every submesh's resources are still RR-cache-resident (uploaded or not).
      *  False means eviction took the data — content must be re-fetched. */
     fun isCacheResident(rc: RenderContext): Boolean {
@@ -127,7 +134,7 @@ class MeshSubmesh internal constructor(
     /** True iff every mandatory buffer (combined VBO + any split EBO) is GL-uploaded and the
      *  base-color texture (when the material has one) has its GL texture created — i.e.
      *  drawing this submesh performs no GPU upload work. Gating tile selection on this keeps
-     *  texture uploads on the deadline-budgeted eager-bind path instead of stalling the GL
+     *  texture uploads in the GL thread's time-budgeted scheduler instead of stalling the GL
      *  thread at first draw. Reads only the refs resolved at install time — pure field
      *  reads, no cache lookups on this per-tile-per-frame path; eviction is still caught
      *  because release() invalidates the GL handle these checks test. NOT an eviction probe

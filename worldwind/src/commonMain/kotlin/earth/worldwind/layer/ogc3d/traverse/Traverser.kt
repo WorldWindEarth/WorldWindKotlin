@@ -244,10 +244,10 @@ class Traverser(
             if (isEmptyLeaf) continue
 
             // Mesh tiles are selectable only once GPU-resident: selecting a freshly-installed
-            // tile would force its texture uploads inside the draw pass, bypassing the
-            // deadline-budgeted eager-bind path and stalling the GL thread mid-pan. The
-            // coarser ancestor (or nothing, for a brand-new area) covers the few frames the
-            // budgeted binds need. Point-cloud / Gaussian content keeps the install-time
+            // tile would force its texture uploads inside the draw pass, bypassing the GL
+            // thread's time-budgeted upload scheduler and stalling it mid-pan. The coarser
+            // ancestor (or nothing, for a brand-new area) covers the few frames the budgeted
+            // uploads need. Point-cloud / Gaussian content keeps the install-time
             // gate — its bulk uploads already ride the per-frame upload queue.
             val contentReady = when (val content = tile.content) {
                 null -> false

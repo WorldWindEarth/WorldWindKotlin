@@ -165,6 +165,11 @@ open class Ogc3dTilesLayer(
      *  back down under 70 %. */
     var maxMemoryFootprintBytes: Long = DEFAULT_MAX_MEMORY_FOOTPRINT_BYTES
 
+    /** Most bytes of installed textures that may wait for their GPU upload. Past it no new content is installed,
+     *  so when uploads fall behind, parsed tiles wait in the bounded install channel (and fetching pauses) instead
+     *  of their decoded pixels piling up in memory. One install is always allowed, whatever its size. */
+    var maxPendingUploadBytes: Long = DEFAULT_MAX_PENDING_UPLOAD_BYTES
+
     /** Base pnts point size in pixels (size-attenuated by the shader). Matches CesiumJS'
      *  default; bump for sparse datasets where 1-px points are hard to see. */
     var pointSize: Float = 1f
@@ -354,9 +359,9 @@ open class Ogc3dTilesLayer(
             val content = tile.content
             when {
                 // Cache-residency probe, NOT isResourcesLoaded: freshly-installed content
-                // legitimately waits several frames for its deadline-budgeted GL uploads,
-                // and discarding it here would refetch every tile once per frame until its
-                // textures happened to finish inside one bind batch (churn + LoD flicker).
+                // legitimately waits several frames for its time-budgeted GPU uploads, and
+                // discarding it here would refetch every tile once per frame until its
+                // textures were uploaded (churn + LoD flicker).
                 content is MeshContent -> if (content.isCacheResident(rc)) {
                     content.touchCache(rc)
                     occupiedBytes += content.gpuByteCount
@@ -407,7 +412,7 @@ open class Ogc3dTilesLayer(
         adjustMemorySSE(occupiedBytes, hasUnloadedRequests)
         reapInFlightFetches(result.requestedTiles)
 
-        drainPendingMeshUploads(rc)
+        drainPendingMeshUploads(rc, result.requestedTiles)
 
         lastSelectedTiles.clear()
         lastSelectedTiles.addAll(result.selectedTiles)
@@ -513,9 +518,9 @@ open class Ogc3dTilesLayer(
      *  targets [TARGET_GL_FRAME_WORK_MS] of GL-thread upload work per frame — measured via
      *  [RenderContext.lastGLFrameWorkNanos]. Same target produces ~1 tile/frame on slow
      *  Mali, ~5+ tiles/frame on fast Apple / desktop. Leftovers drain next frame via
-     *  `requestRedraw`. Freshly-cached textures route to a background-group drawable so
-     *  their Bitmaps get GL-uploaded + recycled this same frame. */
-    private fun drainPendingMeshUploads(rc: RenderContext) {
+     *  `requestRedraw`. Freshly-cached textures upload through the GL thread's time-budgeted
+     *  scheduler: those of [requestedTiles] (in view) first, the rest with what is left. */
+    private fun drainPendingMeshUploads(rc: RenderContext, requestedTiles: List<Tile3d>) {
         // EWMA-smoothed feedback from last frame's GL-thread upload stall.
         val lastFrameMs = rc.lastGLFrameWorkNanos / 1_000_000.0
         ewmaGLFrameWorkMs = lastFrameMs * EWMA_ALPHA + ewmaGLFrameWorkMs * (1.0 - EWMA_ALPHA)
@@ -526,10 +531,31 @@ open class Ogc3dTilesLayer(
                 minOf(adaptiveInstallCap + 1, MAX_INSTALL_CAP)
             else -> adaptiveInstallCap
         }
+        // Fresh textures upload ahead of drawing through the GL thread's time-budgeted scheduler (see
+        // GpuUploadScheduler): a 2048 texture is ~16-21 MB of glTexImage2D, 10-64 ms on Adreno, so uploading them
+        // on first draw stalled the GL thread 20-150 ms. Tiles stay unselectable until their textures are created
+        // (MeshContent.isResourcesLoaded), so the coarser ancestor draws meanwhile. Textures of tiles in view are
+        // requested first; the scheduler runs requests in order, so the rest only get budget those leave.
+        for (tile in requestedTiles) (tile.content as? MeshContent)?.requestTextureUploads(rc)
+        // Every installed texture still waiting is requested too, in install order, until it is uploaded, fails or
+        // is evicted: its decoded pixels are freed only by its upload. Keys, not Texture refs, so an eviction while
+        // pending is a skip, not a resurrected orphan GL texture.
+        val cache = rc.renderResourceCache
+        var pendingBytes = 0L
+        pendingTextureUploads.removeAll { key ->
+            val texture = cache[key] as? Texture
+            if (texture == null || texture.isUploadComplete) true else {
+                rc.requestGpuUpload(texture)
+                pendingBytes += texture.byteCount
+                false
+            }
+        }
         var loadedAny = false
         var stoppedAtBudget = false
         var uploaded = 0
-        while (uploaded < adaptiveInstallCap) {
+        // Install only while the textures waiting for upload stay under maxPendingUploadBytes (at least one install a
+        // frame when none wait): when uploads fall behind, parsed content waits in the bounded channel instead.
+        while (uploaded < adaptiveInstallCap && (pendingBytes == 0L || pendingBytes < maxPendingUploadBytes)) {
             val entry = pendingMeshUploads.tryReceive().getOrNull() ?: break
             uploaded++
             pendingUploadDepth--
@@ -539,7 +565,13 @@ open class Ogc3dTilesLayer(
                 entry.tile.content = entry.shell
                 entry.tile.loadState = Tile3d.LoadState.LOADED
                 entry.shell.submeshes?.forEach { sub ->
-                    sub.baseColorTextureKey?.let { key -> pendingEagerBinds.addLast(key) }
+                    sub.baseColorTextureKey?.let { key ->
+                        val texture = cache[key] as? Texture
+                        if (texture != null && !texture.isUploadComplete) {
+                            pendingTextureUploads.addLast(key)
+                            pendingBytes += texture.byteCount
+                        }
+                    }
                 }
                 loadedAny = true
             } catch (t: Throwable) {
@@ -551,22 +583,10 @@ open class Ogc3dTilesLayer(
             }
         }
         if (uploaded >= adaptiveInstallCap) stoppedAtBudget = true
-        // Fresh textures upload ahead of drawing through the GL thread's time-budgeted
-        // scheduler (see GpuUploadScheduler): a 2048 texture is ~16-21 MB of glTexImage2D,
-        // 10-64 ms on Adreno, so uploading them on first draw stalled the GL thread 20-150 ms.
-        // Tiles stay unselectable until their textures are created (MeshContent.isResourcesLoaded),
-        // so the coarser ancestor draws meanwhile. Requests are renewed every frame until the
-        // texture is created or evicted; keys, not Texture refs, so an eviction while pending
-        // is a skip, not a resurrected orphan GL texture.
-        val cache = rc.renderResourceCache
-        pendingEagerBinds.removeAll { key ->
-            val texture = cache[key] as? Texture
-            if (texture == null || texture.isTextureCreated) true else { rc.requestGpuUpload(texture); false }
-        }
-        // Redraw if we installed new content this frame OR if we hit the cap with entries
-        // still pending OR if eager binds carried over — without it, an idle camera could
-        // leave the channel or the bind queue sitting with work.
-        if (loadedAny || stoppedAtBudget || pendingEagerBinds.isNotEmpty()) rc.requestRedraw()
+        // Redraw if we installed new content this frame OR stopped with entries still pending OR
+        // textures still wait for upload — without it, an idle camera could leave the channel or
+        // the upload queue sitting with work.
+        if (loadedAny || stoppedAtBudget || pendingTextureUploads.isNotEmpty()) rc.requestRedraw()
     }
 
     // Adaptive throttling state — read + written only on the render thread, so plain vars.
@@ -575,8 +595,8 @@ open class Ogc3dTilesLayer(
 
     /** RR-cache keys of freshly-installed textures awaiting their GPU upload; requested from
      *  the upload scheduler every frame by [drainPendingMeshUploads]. A key leaves the queue
-     *  only once its texture is observed created (or evicted). Render thread only. */
-    private val pendingEagerBinds = ArrayDeque<Any>()
+     *  once its upload is complete (uploaded or failed) or its texture is evicted. Render thread only. */
+    private val pendingTextureUploads = ArrayDeque<Any>()
 
     /** Standard-ECEF → WorldWind-Y-up permutation. Pre-multiplied into every tileset's
      *  root transform so 3D Tiles bounding spheres land on the right side of the globe.
@@ -1315,6 +1335,11 @@ open class Ogc3dTilesLayer(
          *  CPU memory for Photoreal); 4 in-flight keeps Android native-heap headroom even
          *  with a busy parser pool. Higher values trigger OOM at globe scale. */
         private const val PENDING_UPLOAD_CHANNEL_CAPACITY: Int = 4
+
+        /** Default [maxPendingUploadBytes]: two 2048² RGBA textures. Before the upload scheduler, fresh textures were
+         *  bound within a frame or two by an 8-32 MB-per-frame batch, so this keeps the backlog of decoded pixels at
+         *  about what that left behind. */
+        const val DEFAULT_MAX_PENDING_UPLOAD_BYTES: Long = 32L * 1024 * 1024
 
         /** Shape-drawable sort key for 3D-Tiles content. Forces every tile to the same
          *  far-distance bucket so DrawableQueue's sort ties on it; the insertion order
