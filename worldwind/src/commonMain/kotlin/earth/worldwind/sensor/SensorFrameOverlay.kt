@@ -20,6 +20,8 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
 import kotlin.math.tan
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 /**
  * Draws where sensors' frames fall on the ground, entirely on the GPU: the terrain is drawn once
@@ -173,6 +175,12 @@ open class SensorFrameOverlay : AbstractRenderable("Sensor frames") {
      * own frames, and a mask leaves the cache with the last window that used it.
      */
     private val hatchMasks = mutableMapOf<RenderContext, RetiringKeys<ViewshedMask>>()
+    /**
+     * When each window in [hatchMasks] last rendered. A closed window never renders again, so
+     * another forgets it after [STOPPED_WINDOW_SECONDS], with its masks, rather than keep its
+     * render context alive and its masks in a shared cache.
+     */
+    private val hatchWindowsSeen = mutableMapOf<RenderContext, TimeMark>()
 
     override fun doRender(rc: RenderContext) {
         if (rc.isPickMode) {
@@ -188,15 +196,33 @@ open class SensorFrameOverlay : AbstractRenderable("Sensor frames") {
      * a frame once, not once per pass: a continuous 2D map renders this up to three times a frame.
      */
     private fun retireHatchMasks(rc: RenderContext) {
+        forgetStoppedWindows(rc)
         val masks = hatchMasks[rc] ?: return
+        hatchWindowsSeen[rc] = TimeSource.Monotonic.markNow()
         val cache = rc.renderResourceCache
-        masks.beginFrame(rc.frameIndex) { mask ->
-            val usedElsewhere = hatchMasks.any { (other, others) ->
-                other !== rc && other.renderResourceCache === cache && mask in others
-            }
-            if (!usedElsewhere) cache.remove(mask)
+        masks.beginFrame(rc.frameIndex) { mask -> if (!isUsedElsewhere(rc, mask)) cache.remove(mask) }
+        if (masks.isEmpty) {
+            hatchMasks.remove(rc)
+            hatchWindowsSeen.remove(rc)
         }
-        if (masks.isEmpty) hatchMasks.remove(rc)
+    }
+
+    /** Forgets the windows other than [current] that have not rendered for [STOPPED_WINDOW_SECONDS], and their masks. */
+    private fun forgetStoppedWindows(current: RenderContext) {
+        if (hatchWindowsSeen.isEmpty()) return
+        val stopped = hatchWindowsSeen.filter { (window, seen) ->
+            window !== current && seen.elapsedNow().inWholeSeconds >= STOPPED_WINDOW_SECONDS
+        }.keys
+        for (window in stopped) {
+            hatchWindowsSeen.remove(window)
+            val masks = hatchMasks.remove(window) ?: continue
+            masks.retireAll { mask -> if (!isUsedElsewhere(window, mask)) window.renderResourceCache.remove(mask) }
+        }
+    }
+
+    /** Whether a window other than [rc] that shares its cache still uses [mask]. */
+    private fun isUsedElsewhere(rc: RenderContext, mask: ViewshedMask) = hatchMasks.any { (other, others) ->
+        other !== rc && other.renderResourceCache === rc.renderResourceCache && mask in others
     }
 
     private fun renderFrames(rc: RenderContext) {
@@ -254,6 +280,7 @@ open class SensorFrameOverlay : AbstractRenderable("Sensor frames") {
                     ?: hatch.newTexture().also { rc.renderResourceCache.put(hatch, it, hatch.byteCount) }
                 if (hatch != null) {
                     hatchMasks.getOrPut(rc) {
+                        hatchWindowsSeen[rc] = TimeSource.Monotonic.markNow()
                         RetiringKeys<ViewshedMask>(HATCH_MASK_FRAMES_KEPT).also { it.beginFrame(rc.frameIndex) {} }
                     }.use(hatch)
                 }
@@ -421,6 +448,11 @@ open class SensorFrameOverlay : AbstractRenderable("Sensor frames") {
          * with two frames on; the third is a margin.
          */
         const val HATCH_MASK_FRAMES_KEPT = 3
+        /**
+         * Seconds a window may go without rendering before another forgets it. Far longer than a
+         * frame in flight; a window paused longer than this makes its masks' textures again.
+         */
+        const val STOPPED_WINDOW_SECONDS = 10L
         /** Metres added above and below the elevation limits read for the scissor's height band. */
         const val HEIGHT_MARGIN = 300.0
         private val NONE = Color(0f, 0f, 0f, 0f)

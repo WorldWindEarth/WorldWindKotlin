@@ -73,4 +73,13 @@ class RetiringKeysTest {
         repeat(3) { keys.beginFrame(5) { retired += it } }
         assertEquals(listOf("mask"), retired)
     }
+
+    @Test
+    fun retireAllHandsOverEveryKeyAtOnce() {
+        frame("a", "b")
+        val retired = buildList { keys.retireAll { add(it) } }
+        assertEquals(setOf("a", "b"), retired.toSet())
+        assertTrue(keys.isEmpty)
+        assertFalse("a" in keys)
+    }
 }

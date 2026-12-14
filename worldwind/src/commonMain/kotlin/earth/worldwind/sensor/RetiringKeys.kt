@@ -29,6 +29,13 @@ internal class RetiringKeys<K>(private val framesKept: Int) {
         endFrame(retire)
     }
 
+    /** Hands over every key at once and forgets them, for a renderable that will not render again. */
+    fun retireAll(retire: (K) -> Unit) {
+        val keys = unusedFrames.keys.toList()
+        unusedFrames.clear()
+        keys.forEach(retire)
+    }
+
     fun endFrame(retire: (K) -> Unit) {
         val entries = unusedFrames.entries.iterator()
         while (entries.hasNext()) {
