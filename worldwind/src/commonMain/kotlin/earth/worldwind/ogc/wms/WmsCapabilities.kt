@@ -31,5 +31,6 @@ data class WmsCapabilities(
 
     fun getNamedLayer(name: String) = namedLayers.firstOrNull { layer -> layer.name == name }
 
-    fun getNamedLayers(names: List<String>) = namedLayers.filter { layer -> names.contains(layer.name) }
+    /** The named layers in the order of [names], which a GetMap `LAYERS` parameter draws bottom to top. */
+    fun getNamedLayers(names: List<String>) = names.distinct().mapNotNull { name -> getNamedLayer(name) }
 }

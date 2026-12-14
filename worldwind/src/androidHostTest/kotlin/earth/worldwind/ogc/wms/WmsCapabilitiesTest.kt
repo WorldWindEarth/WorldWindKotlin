@@ -155,6 +155,14 @@ class WmsCapabilitiesTest {
     }
 
     @Test
+    fun testGetNamedLayersKeepsRequestedOrder_Version130() {
+        // The capabilities list ROADS_1M before Clouds; GetMap draws LAYERS bottom to top in the order asked for.
+        val names = listOf("Clouds", "unknown", "ROADS_1M", "Clouds")
+        val layers = wmsCapabilities130.getNamedLayers(names)
+        assertContentEquals(listOf("Clouds", "ROADS_1M"), layers.map { it.name }, "Requested order, unknown and repeated names dropped")
+    }
+
+    @Test
     fun testGetNamedLayers_Version130() {
         val expectedLayers = listOf(
             "ROADS_RIVERS", "ROADS_1M", "RIVERS_1M", "Clouds", "Temperature",
