@@ -226,6 +226,23 @@ class ViewshedTest {
     }
 
     @Test
+    fun aMaskNeverExceedsTheTextureSizeOnEitherSide() = runBlocking {
+        val viewshed = solve(globeWith(ridge(1500.0, 300.0)), sensor(altitude = 20.0))
+        val kept = ViewshedMask.maxTextureSize
+        try {
+            // A long, narrow grid well under maxTexels, but longer than the texture size along the bins
+            ViewshedMask.maxTextureSize = viewshed.bins / 2
+            val mask = ViewshedMask.of(viewshed)
+            assertTrue(mask.width <= ViewshedMask.maxTextureSize && mask.height <= ViewshedMask.maxTextureSize,
+                "mask ${mask.width} x ${mask.height} over ${ViewshedMask.maxTextureSize}")
+            assertTrue(mask.valueAt(viewshed, 1000.0) < 128, "in front of the ridge the mask is clear")
+            assertTrue(mask.valueAt(viewshed, 2500.0) >= 128, "behind the ridge the mask is hidden")
+        } finally {
+            ViewshedMask.maxTextureSize = kept
+        }
+    }
+
+    @Test
     fun flatGroundHidesNothingAndHasNoTerrainEdges() = runBlocking {
         val viewshed = solve(globeWith { _, _ -> plain }, sensor(altitude = 100.0, depression = 10.0))
         assertTrue(viewshed.terrainEdges.isEmpty(), "no edge is made by terrain on a plane")

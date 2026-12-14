@@ -48,9 +48,18 @@ class ViewshedMask internal constructor(
     companion object {
         /** Most texels a mask has; a larger grid is sampled by square blocks, the most hidden cell of each. */
         var maxTexels = 1024 * 1024
+        /**
+         * Most texels along either side of the image, border included: a texture larger than the GPU's
+         * GL_MAX_TEXTURE_SIZE fails to upload and draws no hatching. 4096 is taken by nearly every GPU.
+         */
+        var maxTextureSize = 4096
 
         internal fun of(viewshed: Viewshed): ViewshedMask {
-            val step = max(1, ceil(sqrt(viewshed.columns.toDouble() * viewshed.bins / maxTexels)).toInt())
+            val side = maxTextureSize - 2 // the border takes a texel each side
+            val step = maxOf(
+                1, ceil(sqrt(viewshed.columns.toDouble() * viewshed.bins / maxTexels)).toInt(),
+                (viewshed.columns + side - 1) / side, (viewshed.bins + side - 1) / side,
+            )
             val columns = (viewshed.columns + step - 1) / step
             val bins = (viewshed.bins + step - 1) / step
             val width = columns + 2
