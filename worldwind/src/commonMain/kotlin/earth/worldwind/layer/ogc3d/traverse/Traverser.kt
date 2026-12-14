@@ -326,10 +326,24 @@ class Traverser(
     private fun loadTile(rc: RenderContext, tile: Tile3d, distance: Double) {
         val uri = tile.contentUri
         if (uri != null && uri.endsWith(".json", ignoreCase = true)) {
+            // An external tileset finer than needed can wait while a mesh ancestor stands in for it. With no mesh
+            // above it (a tileset whose coarsest meshes live inside its external tilesets), it must load, or the
+            // area stays empty until the camera is close enough for its own error to pass the budget.
             val sse = ScreenSpaceError.compute(rc, tile.geometricError, distance)
-            if (sse <= maxScreenSpaceError) return
+            if (sse <= maxScreenSpaceError && hasMeshAncestor(tile)) return
         }
         result.requestedTiles.add(tile)
+    }
+
+    /** True when an ancestor of [tile] in this traversal has mesh / point content (not an external tileset). */
+    private fun hasMeshAncestor(tile: Tile3d): Boolean {
+        var ancestor = parentMap[tile]
+        while (ancestor != null) {
+            val uri = ancestor.contentUri
+            if (uri != null && !uri.endsWith(".json", ignoreCase = true)) return true
+            ancestor = parentMap[ancestor]
+        }
+        return false
     }
 
     private fun isResourcesLoaded(rc: RenderContext, tile: Tile3d): Boolean {
