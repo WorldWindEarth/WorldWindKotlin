@@ -186,6 +186,10 @@
             android:id="@+id/nav_terrain_profile_activity"
             android:icon="@drawable/ic_tut_terrain"
             android:title="@string/title_terrain_profile"/>
+        <item
+            android:id="@+id/nav_precomputed_atmosphere_activity"
+            android:icon="@drawable/ic_tut_globe"
+            android:title="@string/title_precomputed_atmosphere"/>
 
         <!-- 3D models & formats -->
         <item

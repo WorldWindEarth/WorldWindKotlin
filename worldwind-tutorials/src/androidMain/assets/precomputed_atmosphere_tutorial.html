@@ -1,0 +1,105 @@
+<!DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 4.01//EN" "http://www.w3.org/TR/html4/strict.dtd">
+<html>
+<head>
+    <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+    <title>Precomputed Atmosphere</title>
+    <script src="file:///android_asset/codemirror-5.65.3/lib/codemirror.js" type="text/javascript"></script>
+    <script src="file:///android_asset/codemirror-5.65.3/mode/mode.js" type="text/javascript"></script>
+    <script src="file:///android_asset/codemirror-5.65.3/mode/kotlin/kotlin.js" type="text/javascript"></script>
+    <link rel="stylesheet" type="text/css" href="file:///android_asset/codemirror-5.65.3/lib/codemirror.css"/>
+    <link rel="stylesheet" type="text/css" href="file:///android_asset/override.css"/>
+</head>
+<body>
+<h1>Precomputed Atmosphere</h1>
+<p>
+    Demonstrates how to draw the sky and the haze over the terrain from precomputed scattering tables, with the
+    sun of a time of day: a morning and a sunset over the Alps, and the day and night sides from space.
+</p>
+
+<h2>Example</h2>
+<h3>PrecomputedAtmosphereFragment.kt</h3>
+<p>
+    The PrecomputedAtmosphereFragment class extends the BasicGlobeFragment and starts the
+    PrecomputedAtmosphereTutorial, which turns on AtmosphereLayer.isPrecomputedScattering and sets the scene time.
+</p>
+<div style="border-top: 1px solid black; border-bottom: 1px solid black;">
+    <textarea id="kotlin-code">
+class PrecomputedAtmosphereFragment: BasicGlobeFragment() {
+    /**
+     * Creates a new WorldWindow (GLSurfaceView) object with the atmosphere drawn from precomputed scattering tables
+     *
+     * @return The WorldWindow object containing the globe.
+     */
+    override fun createWorldWindow() = super.createWorldWindow().also { PrecomputedAtmosphereTutorial(it.engine).start() }
+}
+
+/**
+ * The atmosphere drawn from precomputed scattering tables: Rayleigh, Mie and ozone scattering with multiple
+ * scattering, in the sky and in the haze over the terrain. The actions show a morning and a sunset over the Alps and
+ * the day and night sides from space. The tables take about a second to compute after the tutorial starts; the
+ * analytic atmosphere is drawn until then.
+ */
+class PrecomputedAtmosphereTutorial(engine: WorldWind) : AbstractTutorial(engine) {
+    override val actions = ArrayList(views.keys)
+    private val layers get() = engine.layers.filterIsInstance&lt;AtmosphereLayer>()
+
+    override fun start() {
+        super.start()
+        // The sun of a time of day: the atmosphere then carries the day and night sides.
+        engine.lightDirectionProvider = null
+        layers.forEach { it.isPrecomputedScattering = true }
+        runAction(MORNING)
+    }
+
+    override fun stop() {
+        super.stop()
+        engine.time = null
+        layers.forEach { it.isPrecomputedScattering = false }
+    }
+
+    override fun runAction(actionName: String) {
+        val view = views[actionName] ?: return
+        engine.time = Instant.parse(view.time)
+        engine.cameraFromLookAt(view.lookAt)
+    }
+
+    private class View(val time: String, val lookAt: LookAt)
+
+    companion object {
+        private const val MORNING = "Morning"
+        private val montBlanc get() = Position.fromDegrees(45.83, 6.86, 4800.0)
+        private val views = linkedMapOf(
+            MORNING to View(
+                "2026-06-21T07:00:00Z", LookAt(
+                    position = montBlanc, altitudeMode = AltitudeMode.ABSOLUTE,
+                    range = 30e3, heading = 60.0.degrees, tilt = 82.0.degrees, roll = 0.0.degrees
+                )
+            ),
+            "Sunset" to View(
+                "2026-06-21T19:15:00Z", LookAt(
+                    position = montBlanc, altitudeMode = AltitudeMode.ABSOLUTE,
+                    range = 20e3, heading = 300.0.degrees, tilt = 86.0.degrees, roll = 0.0.degrees
+                )
+            ),
+            "From space" to View(
+                "2026-06-21T07:00:00Z", LookAt(
+                    position = Position.fromDegrees(35.0, -15.0, 0.0), altitudeMode = AltitudeMode.ABSOLUTE,
+                    range = 1.2e7, heading = 0.0.degrees, tilt = 0.0.degrees, roll = 0.0.degrees
+                )
+            ),
+        )
+    }
+}
+</textarea>
+</div>
+
+<script type="text/javascript">
+      var javaEditor = CodeMirror.fromTextArea(document.getElementById("kotlin-code"), {
+        lineNumbers: true,
+        matchBrackets: true,
+        mode: "google-kotlin",
+        readOnly: true
+      });
+</script>
+</body>
+</html>
