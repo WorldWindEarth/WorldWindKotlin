@@ -79,7 +79,11 @@ class Viewshed(
 ) {
     private var mask: ViewshedMask? = null
 
-    /** The hidden ground as an image for the GPU, built once. */
+    /**
+     * The hidden ground as an image for the GPU, built once. It loops over every cell, millions at a
+     * long range: let [ViewshedEngine.buildsHiddenMasks] build it on the worker rather than here on
+     * the thread that hatches with it.
+     */
     fun hiddenMask(): ViewshedMask = mask ?: ViewshedMask.of(this).also { mask = it }
 
     companion object {

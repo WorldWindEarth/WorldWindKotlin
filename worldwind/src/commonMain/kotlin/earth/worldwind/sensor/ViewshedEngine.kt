@@ -34,6 +34,11 @@ class ViewshedEngine(
     ) : this(DemTileCache(globe, scope, resolutionMeters), scope, worker)
 
     val solver = ViewshedSolver(tiles)
+    /**
+     * Whether each sweep also builds its viewshed's [Viewshed.hiddenMask] on [worker], for
+     * hatching: building it later on the listener's thread loops over every cell there.
+     */
+    var buildsHiddenMasks = false
     /** Of the last sweep that finished, for the measurements. */
     var lastSweepMillis = 0.0
         private set
@@ -84,7 +89,8 @@ class ViewshedEngine(
             entry.job = scope.launch {
                 try {
                     val started = TimeSource.Monotonic.markNow()
-                    val viewshed = withContext(worker) { solver.sweep(input) }
+                    val withMask = buildsHiddenMasks
+                    val viewshed = withContext(worker) { solver.sweep(input).also { if (withMask) it.hiddenMask() } }
                     lastSweepMillis = started.elapsedNow().inWholeMicroseconds / 1000.0
                     account()
                     entry.viewshed = viewshed
