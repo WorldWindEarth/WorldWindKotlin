@@ -92,6 +92,12 @@ open class RenderContext {
     var lookAtPosition: Position? = null
     var globeState: Globe.State? = null
     /**
+     * Changes with every frame this context renders, pick frames included. All the passes over the
+     * layers of one frame, one per visible offset of a continuous 2D globe, see the same value.
+     */
+    var frameIndex = 0L
+        private set
+    /**
      * Cells of the sensor frames' depth atlas ([earth.worldwind.draw.DrawableSensorFrameDepth])
      * taken so far in this pass over the layers: the atlas is one per window, so every
      * [earth.worldwind.sensor.SensorFrameOverlay] takes its cells after those of the overlays
@@ -232,6 +238,7 @@ open class RenderContext {
     }
 
     open fun reset() {
+        frameIndex++
         sensorFrameDepthOffset = null
         densityFactor = 1f
         horizonDistance = 0.0
