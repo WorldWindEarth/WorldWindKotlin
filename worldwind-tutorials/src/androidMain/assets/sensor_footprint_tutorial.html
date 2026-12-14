@@ -35,6 +35,9 @@
         drone sees in place of the seen tint; the hidden tint stays.</li>
     <li><b>Elevation outline</b> &mdash; each drone's viewshed over the elevation data, from a
         <code>ViewshedEngine</code> on a worker thread, its regions drawn as paths on the ground.</li>
+    <li><b>Hatching</b> &mdash; the ground each drone cannot see inside its frame, hatched: from its
+        viewshed in the hidden colour (Fixed), black or white by the ground under it (Auto) or white
+        edged in black (Two-tone); or from the occlusion depth map, occluded drones only (Depth).</li>
     <li><b>Occlusion</b> &mdash; a small depth map rendered from each drone, like a shadow map, tells
         the seen ground from the hidden.</li>
     <li><b>Drones</b> &mdash; 1, 10 or 100.</li>
@@ -97,6 +100,8 @@ class SensorFootprintFragment: BasicGlobeFragment() {
         sheet.segmented("Drones", counts.map { "$it" }, counts.indexOf(t.droneCount).coerceAtLeast(0)) {
             t.setDroneCount(counts[it])
         }
+        val hatchings = SensorFootprintTutorial.Hatching.entries
+        sheet.segmented("Hatching", hatchings.map { it.label }, t.hatching.ordinal) { t.hatching = hatchings[it] }
         sheet.toggles(
             Triple("Frame", t.isFrameShown) { t.isFrameShown = it },
             Triple("Straight sides", t.isStraightSidesShown) { t.isStraightSidesShown = it },

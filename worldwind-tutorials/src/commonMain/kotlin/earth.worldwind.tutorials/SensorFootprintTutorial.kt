@@ -22,6 +22,8 @@ import earth.worldwind.sensor.DemTileCache
 import earth.worldwind.sensor.FootprintSolver
 import earth.worldwind.sensor.Sensor
 import earth.worldwind.sensor.SensorFrameOverlay
+import earth.worldwind.sensor.SensorFrameOverlay.HatchContrast
+import earth.worldwind.sensor.Viewshed
 import earth.worldwind.sensor.ViewshedEngine
 import earth.worldwind.shape.OrientationMode
 import earth.worldwind.shape.Path
@@ -58,6 +60,10 @@ import kotlin.time.TimeSource
  *    sees in place of the seen tint; the hidden tint stays;
  *  - the elevation outline: each drone's viewshed from a [ViewshedEngine] over the elevation
  *    data, its regions drawn as paths on the ground;
+ *  - the hatching: the ground each drone cannot see inside its frame, hatched in the hidden
+ *    colour from its viewshed's mask ([Hatching.FIXED]), black or white by the ground under it
+ *    ([Hatching.AUTO]) or white edged in black ([Hatching.TWO_TONE]); or from the depth pass,
+ *    occluded drones only ([Hatching.DEPTH]); off by default;
  *  - straight sides: with the frustum frame on, the frame drawn instead as four paths between
  *    the corner rays' landings from a [FootprintSolver], near and far edges on the ground, left
  *    and right sides straight lines through the air;
@@ -94,6 +100,7 @@ class SensorFootprintTutorial(
     @Volatile var isPictureShown = false
     @Volatile var pictureOpacity = 0.8f
     @Volatile var isElevationOutlineShown = false
+    @Volatile var hatching = Hatching.OFF
     @Volatile var isStraightSidesShown = false
     @Volatile var isOcclusionEnabled = true
 
@@ -146,7 +153,7 @@ class SensorFootprintTutorial(
     override val actions = arrayListOf(
         ACTION_FRAME, ACTION_SEEN, ACTION_SEEN_COLOR, ACTION_SEEN_OPACITY,
         ACTION_HIDDEN, ACTION_HIDDEN_COLOR, ACTION_HIDDEN_OPACITY,
-        ACTION_PICTURE, ACTION_PICTURE_OPACITY, ACTION_ELEVATION_OUTLINE, ACTION_STRAIGHT_SIDES,
+        ACTION_PICTURE, ACTION_PICTURE_OPACITY, ACTION_ELEVATION_OUTLINE, ACTION_HATCHING, ACTION_STRAIGHT_SIDES,
         ACTION_DRONES, ACTION_OCCLUSION,
     )
 
@@ -162,6 +169,7 @@ class SensorFootprintTutorial(
             ACTION_PICTURE -> isPictureShown = !isPictureShown
             ACTION_PICTURE_OPACITY -> pictureOpacity = nextOpacity(pictureOpacity)
             ACTION_ELEVATION_OUTLINE -> isElevationOutlineShown = !isElevationOutlineShown
+            ACTION_HATCHING -> hatching = Hatching.entries[(hatching.ordinal + 1) % Hatching.entries.size]
             ACTION_STRAIGHT_SIDES -> isStraightSidesShown = !isStraightSidesShown
             ACTION_DRONES -> setDroneCount(DRONE_COUNTS[(DRONE_COUNTS.indexOf(pendingDroneCount) + 1) % DRONE_COUNTS.size])
             ACTION_OCCLUSION -> isOcclusionEnabled = !isOcclusionEnabled
@@ -342,6 +350,9 @@ class SensorFootprintTutorial(
         val hiddenAlpha = if (isHiddenShown) hiddenOpacity else 0f
         overlay.isOcclusionEnabled = isOcclusionEnabled
         val picked = picked
+        val hatching = hatching
+        // Masks only from viewsheds swept with them, so none is built here on the render thread
+        val viewsheds = viewshedResults?.takeIf { it.generation == droneGeneration && it.withMasks && hatching.fromViewshed }
         for ((i, f) in overlay.frames.withIndex()) {
             val drone = drones[i]
             val color = drone.color
@@ -354,6 +365,10 @@ class SensorFootprintTutorial(
             f.occludedColor.set(hidden.red, hidden.green, hidden.blue, hiddenAlpha)
             f.media = if (isPictureShown) picture else null
             f.mediaOpacity = pictureOpacity
+            f.hatchColor.set(hidden.red, hidden.green, hidden.blue, if (hatching == Hatching.OFF) 0f else HATCH_OPACITY)
+            f.hatch = viewsheds?.values?.get(i)?.hiddenMask()
+            f.isHatchFromDepth = hatching == Hatching.DEPTH
+            f.hatchContrast = hatching.contrast
             val label = if (isPicked) "Drone ${drone.index + 1}" else null
             if (drone.placemark.label != label) drone.placemark.label = label
         }
@@ -372,9 +387,9 @@ class SensorFootprintTutorial(
     private var background: Background? = null
 
     /** Results for the render thread, replaced whole. */
-    private class Results<T>(val generation: Int, val values: Array<T?>)
+    private class Results<T>(val generation: Int, val values: Array<T?>, val withMasks: Boolean = false)
     @Volatile private var cornerResults: Results<List<Position>>? = null
-    @Volatile private var ringResults: Results<List<List<Position>>>? = null
+    @Volatile private var viewshedResults: Results<Viewshed>? = null
     @Volatile private var sweepsPerSecond = 0
     @Volatile private var cornerSolveMillis = 0.0
 
@@ -387,7 +402,7 @@ class SensorFootprintTutorial(
         var sensors = emptyList<Sensor>()
         var inEngine = false
 
-        fun run(generation: Int, poses: DoubleArray, fovs: DoubleArray, outline: Boolean, straight: Boolean) {
+        fun run(generation: Int, poses: DoubleArray, fovs: DoubleArray, outline: Boolean, masks: Boolean, straight: Boolean) {
             val count = poses.size / POSE
             if (generation != this.generation) {
                 viewsheds.clear()
@@ -397,7 +412,7 @@ class SensorFootprintTutorial(
                     Sensor(Position(), 0.0.degrees, 0.0.degrees, fovs[3 * k].degrees, fovs[3 * k + 1].degrees, fovs[3 * k + 2])
                 }
                 cornerResults = null
-                ringResults = null
+                viewshedResults = null
             }
             for ((k, s) in sensors.withIndex()) {
                 s.position.latitude = poses[POSE * k].degrees
@@ -406,19 +421,23 @@ class SensorFootprintTutorial(
                 s.azimuth = poses[POSE * k + 3].degrees
                 s.depression = poses[POSE * k + 4].degrees
             }
-            if (outline && !inEngine) {
-                ringResults = Results(generation, arrayOfNulls(count))
+            val wanted = outline || masks
+            // Sweep again from scratch when the masks are wanted and were not built, or the reverse
+            if (wanted && (!inEngine || viewsheds.buildsHiddenMasks != masks)) {
+                viewsheds.clear()
+                viewsheds.buildsHiddenMasks = masks
+                viewshedResults = Results(generation, arrayOfNulls(count), masks)
                 for ((k, s) in sensors.withIndex()) viewsheds.add(s) { viewshed ->
-                    val current = ringResults
-                    if (current != null && current.generation == generation) {
-                        ringResults = Results(generation, current.values.copyOf().also { it[k] = viewshed.regions })
+                    val current = viewshedResults
+                    if (current != null && current.generation == generation && current.withMasks == masks) {
+                        viewshedResults = Results(generation, current.values.copyOf().also { it[k] = viewshed }, masks)
                     }
                 }
                 inEngine = true
-            } else if (!outline && inEngine) {
+            } else if (!wanted && inEngine) {
                 viewsheds.clear()
                 inEngine = false
-                ringResults = null
+                viewshedResults = null
             }
             if (inEngine) {
                 viewsheds.update()
@@ -439,8 +458,9 @@ class SensorFootprintTutorial(
 
     private fun handOff(globe: Globe) {
         val outline = isElevationOutlineShown
+        val masks = hatching.fromViewshed
         val straight = isFrameShown && isStraightSidesShown
-        if (handOffBusy || (!outline && !straight && background == null)) return
+        if (handOffBusy || (!outline && !masks && !straight && background == null)) return
         val generation = droneGeneration
         val poses = DoubleArray(POSE * drones.size)
         val fovs = DoubleArray(3 * drones.size)
@@ -460,7 +480,7 @@ class SensorFootprintTutorial(
             try {
                 if (!running) return@launch
                 val b = background ?: Background(globe).also { background = it }
-                b.run(generation, poses, fovs, outline, straight)
+                b.run(generation, poses, fovs, outline, masks, straight)
             } finally {
                 handOffBusy = false
             }
@@ -470,7 +490,7 @@ class SensorFootprintTutorial(
     // ---- Paths, on the render thread ----
 
     private var outlinePaths = emptyList<MutableList<Path>>()
-    private var appliedRings: Results<List<List<Position>>>? = null
+    private var appliedRings: Results<Viewshed>? = null
     private var sidePaths = emptyList<List<Path>>()
     private var appliedCorners: Results<List<Position>>? = null
 
@@ -492,7 +512,7 @@ class SensorFootprintTutorial(
     } else groundPath(color)
 
     private fun applyElevationOutlines() {
-        val results = ringResults
+        val results = viewshedResults
         val shown = isElevationOutlineShown && results != null && results.generation == droneGeneration
         if (!shown) {
             if (appliedRings != null) { outlineLayer.clearRenderables(); outlinePaths.forEach { it.clear() }; appliedRings = null }
@@ -500,10 +520,10 @@ class SensorFootprintTutorial(
         }
         if (results === appliedRings) return
         val previous = appliedRings
-        for ((k, rings) in results!!.values.withIndex()) {
-            if (previous != null && previous.values[k] === rings) continue
+        for ((k, viewshed) in results!!.values.withIndex()) {
+            if (previous != null && previous.values[k] === viewshed) continue
             val paths = outlinePaths[k]
-            val wanted = rings ?: emptyList()
+            val wanted = viewshed?.regions ?: emptyList()
             while (paths.size < wanted.size) paths += groundPath(drones[k].color).also { outlineLayer.addRenderable(it) }
             for ((j, path) in paths.withIndex()) {
                 val ring = wanted.getOrNull(j)
@@ -654,6 +674,7 @@ class SensorFootprintTutorial(
         if (isHiddenShown) add("hidden ${(hiddenOpacity * 100).roundToInt()}%")
         if (isPictureShown) add("picture ${(pictureOpacity * 100).roundToInt()}%")
         if (isElevationOutlineShown) add("elevation outline")
+        if (hatching != Hatching.OFF) add("hatching ${hatching.label.lowercase()}")
         if (isOcclusionEnabled) add("occlusion")
     }.joinToString(", ").ifEmpty { "nothing" }
 
@@ -699,6 +720,15 @@ class SensorFootprintTutorial(
         scope.launch { background?.viewsheds?.clear(); background = null }
     }
 
+    /** How the hidden ground inside each frame is hatched: off, from the drone's viewshed in one of three colourings, or from the depth pass. */
+    enum class Hatching(val label: String, val contrast: HatchContrast, val fromViewshed: Boolean) {
+        OFF("Off", HatchContrast.FIXED, false),
+        FIXED("Fixed", HatchContrast.FIXED, true),
+        AUTO("Auto", HatchContrast.AUTO, true),
+        TWO_TONE("Two-tone", HatchContrast.TWO_TONE, true),
+        DEPTH("Depth", HatchContrast.FIXED, false),
+    }
+
     companion object {
         const val ACTION_FRAME = "Frustum frame"
         const val ACTION_SEEN = "Seen tint"
@@ -710,6 +740,7 @@ class SensorFootprintTutorial(
         const val ACTION_PICTURE = "Picture"
         const val ACTION_PICTURE_OPACITY = "Picture opacity"
         const val ACTION_ELEVATION_OUTLINE = "Elevation outline"
+        const val ACTION_HATCHING = "Hatching"
         const val ACTION_STRAIGHT_SIDES = "Straight sides"
         const val ACTION_DRONES = "Drones 1/10/100"
         const val ACTION_OCCLUSION = "Occlusion"
@@ -734,6 +765,7 @@ class SensorFootprintTutorial(
         private const val STATUS_LINES = 5
         /** Opacity of the picked frame's tint. */
         private const val PICKED_OPACITY = 0.35f
+        private const val HATCH_OPACITY = 0.9f
         private val STATUS_INTERVAL = 500.milliseconds
         private val LOG_INTERVAL = 5.seconds
 

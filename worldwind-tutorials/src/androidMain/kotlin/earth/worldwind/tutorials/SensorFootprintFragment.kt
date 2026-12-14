@@ -52,6 +52,8 @@ class SensorFootprintFragment: BasicGlobeFragment() {
         sheet.segmented("Drones", counts.map { "$it" }, counts.indexOf(t.droneCount).coerceAtLeast(0)) {
             t.setDroneCount(counts[it])
         }
+        val hatchings = SensorFootprintTutorial.Hatching.entries
+        sheet.segmented("Hatching", hatchings.map { it.label }, t.hatching.ordinal) { t.hatching = hatchings[it] }
         sheet.toggles(
             Triple("Frame", t.isFrameShown) { t.isFrameShown = it },
             Triple("Straight sides", t.isStraightSidesShown) { t.isStraightSidesShown = it },
