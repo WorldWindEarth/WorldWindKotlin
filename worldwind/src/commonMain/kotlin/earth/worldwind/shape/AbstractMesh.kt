@@ -44,6 +44,12 @@ abstract class AbstractMesh(attributes: ShapeAttributes) : AbstractShape(attribu
      */
     var pickTransparentImagePixels = true
 
+    /** Whether the interior is textured: texture coordinates are computed and uploaded only then. */
+    protected open val isInteriorTextured get() = activeAttributes.interiorImageSource != null
+
+    /** The interior's alpha that decides depth writing; a texture with see-through texels must lower it. */
+    protected open val interiorDepthAlpha get() = activeAttributes.interiorColor.alpha
+
     protected lateinit var currentData: MeshData
     protected val data = mutableMapOf<Globe.State?, MeshData>()
 
@@ -165,7 +171,7 @@ abstract class AbstractMesh(attributes: ShapeAttributes) : AbstractShape(attribu
             }
 
             // Texture coordinates
-            if (activeAttributes.interiorImageSource != null) {
+            if (isInteriorTextured) {
                 drawable.texCoordsBuffer = rc.getBufferObject(currentData.texCoordsBufferKey) {
                     BufferObject(GL_ARRAY_BUFFER, 0)
                 }
@@ -192,7 +198,7 @@ abstract class AbstractMesh(attributes: ShapeAttributes) : AbstractShape(attribu
         // interior leaves depth-write off for the whole drawable, matching what Ellipse / Polygon
         // / Path get for free from their two-drawable structure. Pick mode always writes depth so
         // the depth-readback can recover the picked surface point.
-        val depthAlpha = if (drawInterior) activeAttributes.interiorColor.alpha
+        val depthAlpha = if (drawInterior) interiorDepthAlpha
             else activeAttributes.outlineColor.alpha
         drawState.enableDepthWrite = rc.isPickMode || depthAlpha * rc.currentLayer.opacity >= 1f
         drawState.enableLighting = activeAttributes.isLightingEnabled
@@ -262,7 +268,7 @@ abstract class AbstractMesh(attributes: ShapeAttributes) : AbstractShape(attribu
 
         // Capture texture coordinates in a parallel array to the mesh points. These are associated with this
         // shape, itself, because they're independent of elevation or globe state.
-        if (activeAttributes.interiorImageSource != null) currentData.texCoords = computeTexCoords()
+        if (isInteriorTextured) currentData.texCoords = computeTexCoords()
 
         // Compute the mesh and outline indices. These are associated with this shape, itself, because they're
         // independent of elevation and globe state.
@@ -327,19 +333,19 @@ abstract class AbstractMesh(attributes: ShapeAttributes) : AbstractShape(attribu
         val indices = currentData.meshIndices
         val normalsBuffer = FloatArray(currentData.vertexArray.size)
         val triPoints = arrayOf(Vec3(), Vec3(), Vec3())
-        val normals = arrayOfNulls<MutableList<Vec3>>(indices.max() + 1)
+        val normals = arrayOfNulls<MutableList<Vec3>>(indices.maxOf { it.toInt() and 0xFFFF } + 1)
 
         // For each triangle, compute its normal assign it to each participating index
         for (i in indices.indices step VERTEX_STRIDE) {
             for (j in 0..2) {
-                val k = indices[i + j] * VERTEX_STRIDE
+                val k = (indices[i + j].toInt() and 0xFFFF) * VERTEX_STRIDE
                 triPoints[j].set(vertices[k].toDouble(), vertices[k + 1].toDouble(), vertices[k + 2].toDouble())
             }
 
             val normal = Vec3.computeTriangleNormal(triPoints[0], triPoints[1], triPoints[2])
 
             for (j in 0..2) {
-                val k = indices[i + j].toInt()
+                val k = indices[i + j].toInt() and 0xFFFF // unsigned, as GL reads them
                 val normalsK = normals[k] ?: mutableListOf<Vec3>().also { normals[k] = it }
                 normalsK.add(normal)
             }

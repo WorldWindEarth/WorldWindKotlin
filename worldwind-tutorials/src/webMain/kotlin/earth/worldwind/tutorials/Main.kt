@@ -217,6 +217,7 @@ fun main() {
                 ).also { contentManager.attachCache(it, "WCS_3DEP") }
             }),
             "Elevation Heatmap" to ElevationHeatmapTutorial(wwd.engine),
+            "Analytic Surfaces" to AnalyticSurfaceTutorial(wwd.engine),
             // 3D models & formats
             "COLLADA" to ColladaTutorial(wwd.engine).also { tutorial ->
                 mainScope.launch {

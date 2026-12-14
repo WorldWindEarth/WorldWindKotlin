@@ -178,6 +178,10 @@
             android:id="@+id/nav_elevation_heatmap_activity"
             android:icon="@drawable/ic_tut_terrain"
             android:title="@string/title_elevation_heatmap"/>
+        <item
+            android:id="@+id/nav_analytic_surface_activity"
+            android:icon="@drawable/ic_tut_scatter"
+            android:title="@string/title_analytic_surface"/>
 
         <!-- 3D models & formats -->
         <item
