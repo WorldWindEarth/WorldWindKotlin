@@ -289,6 +289,11 @@ class MainActivity: AppCompatActivity(), NavigationView.OnNavigationItemSelected
                 "file:///android_asset/elevation_heatmap_tutorial.html",
                 R.string.title_elevation_heatmap
             )
+            R.id.nav_analytic_surface_activity -> loadTutorial(
+                AnalyticSurfaceFragment::class.java,
+                "file:///android_asset/analytic_surface_tutorial.html",
+                R.string.title_analytic_surface
+            )
             R.id.nav_paths_activity -> loadTutorial(
                 PathsFragment::class.java,
                 "file:///android_asset/paths_tutorial.html",

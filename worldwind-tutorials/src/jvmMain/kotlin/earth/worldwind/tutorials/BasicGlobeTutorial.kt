@@ -279,6 +279,7 @@ fun main() {
                     SharedStagedGeoPackage.path()
                 },
                 "Elevation Heatmap" to ElevationHeatmapTutorial(engine),
+                "Analytic Surfaces" to AnalyticSurfaceTutorial(engine),
                 // 3D models & formats
                 "COLLADA" to colladaTutorial,
                 "GLTF" to gltfTutorial,
