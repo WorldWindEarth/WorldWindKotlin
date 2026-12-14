@@ -99,7 +99,15 @@ open class Texture(
      *  frame. */
     open val isTextureCreated get() = name.isValid()
 
-    override val isUploadComplete get() = isTextureCreated
+    /** True once an upload of this texture failed; it is not attempted again, and binding it draws nothing. */
+    var isUploadFailed = false
+        protected set
+
+    override val isUploadComplete get() = isTextureCreated || isUploadFailed
+
+    override fun onUploadFailed() {
+        isUploadFailed = true
+    }
 
     override val nextUploadStepKey get() =
         GpuUpload.uploadStepKey(GpuUpload.STEP_CREATE, width, height, if (generateMipmaps) 1 else 0)
@@ -111,7 +119,7 @@ open class Texture(
     }
 
     fun getTextureName(dc: DrawContext): KglTexture {
-        if (!name.isValid()) createTextureCharged(dc)
+        if (!name.isValid() && !isUploadFailed) createTextureCharged(dc)
         return name
     }
 
@@ -121,18 +129,17 @@ open class Texture(
      * the budgeted ones.
      */
     protected fun createTextureCharged(dc: DrawContext) {
-        val scheduler = dc.uploadScheduler
-        if (scheduler.isRunningStep) {
+        if (dc.uploadScheduler.isRunningStep) {
             createTexture(dc)
         } else {
             val start = TimeSource.Monotonic.markNow()
             createTexture(dc)
-            scheduler.chargeImmediate(start.elapsedNow().inWholeNanoseconds)
+            dc.chargeUpload(start.elapsedNow().inWholeNanoseconds)
         }
     }
 
     open fun bindTexture(dc: DrawContext): Boolean {
-        if (!name.isValid()) createTextureCharged(dc)
+        if (!name.isValid() && !isUploadFailed) createTextureCharged(dc)
         if (name.isValid()) {
             // [DrawContext.bindTexture] caches the active GL_TEXTURE_2D binding per texture
             // unit. For non-2D targets (e.g. GL_TEXTURE_CUBE_MAP) we bypass that cache and

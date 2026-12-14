@@ -695,7 +695,15 @@ open class DrawContext(val gl: Kgl) {
         if (queue.count == 0) return
         val start = TimeSource.Monotonic.markNow()
         queue.processUploads(this)
-        uploadScheduler.chargeImmediate(start.elapsedNow().inWholeNanoseconds)
+        chargeUpload(start.elapsedNow().inWholeNanoseconds)
+    }
+
+    /**
+     * Charges upload time spent outside [uploadScheduler] to this frame's upload budget. Pick frames charge
+     * nothing: they don't size or use the budget, so their uploads would only shrink the next frame's.
+     */
+    fun chargeUpload(nanos: Long) {
+        if (!isPickMode) uploadScheduler.chargeImmediate(nanos)
     }
 
     /** Runs budgeted GPU uploads requested by the render phase. Non-pick frames only. */

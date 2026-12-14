@@ -17,9 +17,9 @@ import earth.worldwind.draw.DrawContext
  */
 interface GpuUpload {
     /**
-     * True once no upload work is left: drawing the resource does no GPU upload. Written on
-     * the GL thread and read on the render thread; a stale `false` only defers the resource
-     * by one frame.
+     * True once no upload work is left: the resource is on the GPU, its upload failed
+     * ([onUploadFailed]), or it was released. Written on the GL thread and read on the render
+     * thread; a stale `false` only defers the resource by one frame.
      */
     val isUploadComplete: Boolean
 
@@ -36,6 +36,19 @@ interface GpuUpload {
      * nothing left to upload, for example after [RenderResource.release]).
      */
     fun uploadStep(dc: DrawContext): Boolean
+
+    /**
+     * Whether [dc]'s GL thread may run the next step now. False while another GL context that
+     * shares this resource is in the middle of uploading it: the scheduler then skips it this
+     * frame, without running or timing a step.
+     */
+    fun canUploadStep(dc: DrawContext): Boolean = true
+
+    /**
+     * Called on the GL thread when a step threw. The upload must then report
+     * [isUploadComplete], so it is neither retried every frame nor kept pending.
+     */
+    fun onUploadFailed()
 
     companion object {
         const val STEP_CREATE = 1

@@ -23,14 +23,22 @@ class GpuUploadSchedulerTest {
     /** An upload whose steps cost [stepCosts] nanoseconds on the fake clock. */
     private inner class FakeUpload(vararg val stepCosts: Long) : GpuUpload {
         var steps = 0
-        override val isUploadComplete get() = steps >= stepCosts.size
-        override val nextUploadStepKey get() = GpuUpload.uploadStepKey(GpuUpload.STEP_CREATE, (stepCosts[steps] / 1000).toInt(), 1)
+        var failed = false
+        var released = false
+        var throwOnStep = false
+        var canUpload = true
+        override val isUploadComplete get() = failed || released || steps >= stepCosts.size
+        override val nextUploadStepKey get() =
+            GpuUpload.uploadStepKey(GpuUpload.STEP_CREATE, (stepCosts[steps.coerceAtMost(stepCosts.size - 1)] / 1000).toInt(), 1)
+        override fun canUploadStep(dc: DrawContext) = canUpload
         override fun uploadStep(dc: DrawContext): Boolean {
             val cost = stepCosts[steps++]
             scheduler.clock += cost
             stepsInFrame.add(cost)
+            if (throwOnStep) throw IllegalStateException("upload failed")
             return isUploadComplete
         }
+        override fun onUploadFailed() { failed = true }
     }
 
     private lateinit var scheduler: FakeClockScheduler
@@ -182,5 +190,38 @@ class GpuUploadSchedulerTest {
         val uploads = List(10) { FakeUpload(5 * ms, 5 * ms) }
         frame(uploads)
         assertTrue(uploads.all { it.isUploadComplete })
+    }
+
+    @Test
+    fun aFailedStepEndsItsUpload() {
+        val failing = FakeUpload(1 * ms, 1 * ms, 1 * ms).apply { throwOnStep = true }
+        repeat(5) { frame(listOf(failing)) }
+        assertEquals(1, failing.steps, "a failed upload is not retried")
+        assertTrue(failing.isUploadComplete)
+        assertTrue(!scheduler.hasPendingUploads, "a failed upload keeps no frames coming")
+    }
+
+    @Test
+    fun anUploadReleasedMidwayLeavesWithoutATimedStep() {
+        val upload = FakeUpload(8 * ms, 1 * ms, 1 * ms)
+        frame(listOf(upload)) // the 8 ms step runs alone and is measured
+        val key = GpuUpload.uploadStepKey(GpuUpload.STEP_CREATE, 8000, 1)
+        assertEquals(8 * ms, scheduler.estimateNanos(key))
+        upload.released = true
+        frame(emptyList())
+        assertEquals(1, upload.steps, "no step runs after the release")
+        assertEquals(8 * ms, scheduler.estimateNanos(key), "and no step time is recorded")
+        assertTrue(!scheduler.hasPendingUploads)
+    }
+
+    @Test
+    fun anUploadAnotherContextOwnsIsSkippedUntimed() {
+        val upload = FakeUpload(1 * ms).apply { canUpload = false }
+        repeat(3) { frame(listOf(upload)) }
+        assertEquals(0, upload.steps)
+        assertEquals(-1L, scheduler.estimateNanos(upload.nextUploadStepKey))
+        upload.canUpload = true
+        frame(listOf(upload))
+        assertTrue(upload.isUploadComplete)
     }
 }
