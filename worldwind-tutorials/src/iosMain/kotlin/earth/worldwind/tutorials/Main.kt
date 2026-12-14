@@ -281,6 +281,7 @@ object Tutorials {
         },
         TutorialFactory("elevationHeatmap", "Elevation Heatmap", ::ElevationHeatmapTutorial),
         TutorialFactory("analyticSurface", "Analytic Surfaces", ::AnalyticSurfaceTutorial),
+        TutorialFactory("terrainProfile", "Terrain Profile", ::TerrainProfileTutorial),
         // 3D models & formats
         TutorialFactory("collada", "COLLADA", ::ColladaTutorial),
         TutorialFactory("gltf", "GLTF", ::GltfTutorial),

@@ -5,6 +5,7 @@ import earth.worldwind.gesture.*
 import earth.worldwind.gesture.GestureState.*
 import earth.worldwind.layer.ViewControlsLayer
 import earth.worldwind.layer.WorldMapLayer
+import earth.worldwind.layer.profile.TerrainProfileLayer
 import kotlinx.browser.window
 import org.w3c.dom.TouchEvent
 import org.w3c.dom.events.Event
@@ -19,12 +20,14 @@ import kotlin.math.sin
 open class BasicWorldWindowController(wwd: WorldWindow): WorldWindowController(wwd) {
     protected val viewControlsLayer get() = engine.layers.filterIsInstance<ViewControlsLayer>().firstOrNull()
     protected val worldMapLayer get() = engine.layers.filterIsInstance<WorldMapLayer>().firstOrNull()
+    protected val terrainProfileLayer get() = engine.layers.filterIsInstance<TerrainProfileLayer>().firstOrNull { it.isEnabled }
     private var vcRepeatTimeout = -1
     private var vcRepeatInterval = -1
     private var vcCurrentX = 0.0
     private var vcCurrentY = 0.0
     private var tapDownX = 0.0
     private var tapDownY = 0.0
+    private var isProfilePress = false
 
     private val isVcRepeatActive get() = vcRepeatTimeout != -1 || vcRepeatInterval != -1
 
@@ -117,6 +120,29 @@ open class BasicWorldWindowController(wwd: WorldWindow): WorldWindowController(w
             }
         }
 
+        val profileLayer = terrainProfileLayer
+        if (profileLayer != null && isPress && profileLayer.handleClick(tapDownX, tapDownY, wwd.engine.viewport.height)) {
+            isProfilePress = true
+            wwd.requestRedraw()
+            event.preventDefault()
+            return
+        }
+        // A press on the profile graph keeps its moves and its release, so they neither pan nor tap the minimap.
+        if (isProfilePress) {
+            if (isMove) eventCanvasCoords(event)?.let { p ->
+                if (profileLayer?.handleHover(p.x, p.y, wwd.engine.viewport.height, wwd.engine) == true) wwd.requestRedraw()
+            }
+            if (isRelease || isCancel) isProfilePress = false
+            event.preventDefault()
+            return
+        }
+        // A mouse moving with no button down hovers the profile graph.
+        if (profileLayer != null && type == "pointermove" && (event as PointerEvent).buttons.toInt() == 0) {
+            eventCanvasCoords(event)?.let { p ->
+                if (profileLayer.handleHover(p.x, p.y, wwd.engine.viewport.height, wwd.engine)) wwd.requestRedraw()
+            }
+        }
+
         // Swallow moves while a VC repeat is active so pan/drag recognizers don't engage
         // simultaneously; refresh the live coordinate so finger-drag inside a held button
         // keeps updating direction/velocity instead of freezing.
@@ -133,6 +159,10 @@ open class BasicWorldWindowController(wwd: WorldWindow): WorldWindowController(w
                 val dx = p.x - tapDownX; val dy = p.y - tapDownY
                 if (dx * dx + dy * dy < 25) {
                     worldMapLayer?.handleClick(p.x, p.y, wwd.engine.viewport.height, wwd.engine)
+                    // A touch has no hover: its tap moves a profile that follows the cursor.
+                    if ((event as? PointerEvent)?.pointerType != "mouse" &&
+                        terrainProfileLayer?.handleHover(p.x, p.y, wwd.engine.viewport.height, wwd.engine) == true
+                    ) wwd.requestRedraw()
                 }
             }
         }

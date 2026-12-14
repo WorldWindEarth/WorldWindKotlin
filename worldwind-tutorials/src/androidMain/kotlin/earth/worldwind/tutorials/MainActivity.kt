@@ -294,6 +294,11 @@ class MainActivity: AppCompatActivity(), NavigationView.OnNavigationItemSelected
                 "file:///android_asset/analytic_surface_tutorial.html",
                 R.string.title_analytic_surface
             )
+            R.id.nav_terrain_profile_activity -> loadTutorial(
+                TerrainProfileFragment::class.java,
+                "file:///android_asset/terrain_profile_tutorial.html",
+                R.string.title_terrain_profile
+            )
             R.id.nav_paths_activity -> loadTutorial(
                 PathsFragment::class.java,
                 "file:///android_asset/paths_tutorial.html",

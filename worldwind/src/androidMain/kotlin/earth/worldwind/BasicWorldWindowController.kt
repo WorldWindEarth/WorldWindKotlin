@@ -6,6 +6,7 @@ import earth.worldwind.gesture.*
 import earth.worldwind.gesture.GestureState.*
 import earth.worldwind.layer.ViewControlsLayer
 import earth.worldwind.layer.WorldMapLayer
+import earth.worldwind.layer.profile.TerrainProfileLayer
 
 open class BasicWorldWindowController(
     protected val wwd: WorldWindow,
@@ -15,6 +16,8 @@ open class BasicWorldWindowController(
 
     protected val viewControlsLayer get() = engine.layers.filterIsInstance<ViewControlsLayer>().firstOrNull()
     protected val worldMapLayer get() = engine.layers.filterIsInstance<WorldMapLayer>().firstOrNull()
+    protected val terrainProfileLayer get() = engine.layers.filterIsInstance<TerrainProfileLayer>().firstOrNull { it.isEnabled }
+    private var isProfileTouch = false
     private val vcRepeatHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var vcRepeatAction: Runnable? = null
     private var vcCurrentX = 0.0
@@ -114,8 +117,36 @@ open class BasicWorldWindowController(
         return false
     }
 
+    /** A touch that starts on the profile graph stays with it until it lifts; dragging moves the picked point. */
+    private fun handleTerrainProfile(event: MotionEvent): Boolean {
+        val layer = terrainProfileLayer
+        val x = event.x.toDouble()
+        val y = event.y.toDouble()
+        val height = wwd.engine.viewport.height
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                isProfileTouch = layer?.handleClick(x, y, height) == true
+                if (isProfileTouch) wwd.requestRedraw()
+            }
+            MotionEvent.ACTION_MOVE -> if (isProfileTouch && layer?.handleHover(x, y, height, wwd.engine) == true) {
+                wwd.requestRedraw()
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (isProfileTouch) {
+                isProfileTouch = false
+                return true
+            } else if (event.actionMasked == MotionEvent.ACTION_UP && event.pointerCount == 1) {
+                // A tap elsewhere moves a profile that follows the cursor, as there is no hover on touch.
+                val dx = event.x - tapDownX
+                val dy = event.y - tapDownY
+                if (dx * dx + dy * dy < 100f && layer?.handleHover(x, y, height, wwd.engine) == true) wwd.requestRedraw()
+            }
+        }
+        return isProfileTouch
+    }
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (handleViewControls(event)) return true
+        if (handleTerrainProfile(event)) return true
 
         // Track first-finger position for tap detection
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
