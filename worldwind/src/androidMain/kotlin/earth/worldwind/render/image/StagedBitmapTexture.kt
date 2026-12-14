@@ -14,6 +14,7 @@ import java.nio.ByteOrder
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.Volatile
 import kotlin.math.min
+import kotlin.time.TimeSource
 
 /**
  * RGBA texture that uploads in several [GpuUpload] steps, so no frame pays for a whole large
@@ -32,7 +33,9 @@ import kotlin.math.min
  * **Shared GL contexts.** Windows that share a render resource cache share GL contexts, so two
  * GL threads can see this texture. The first [DrawContext] to step it owns the upload until it
  * ends ([canUploadStep] is false for the others), and steps never overlap [release], which any
- * GL thread may run. The last strip is flushed so other contexts see a complete texture.
+ * GL thread may run. The last strip is flushed so other contexts see a complete texture. An
+ * owner that makes no progress for [OWNER_STALL_NANOS] (its window paused, hidden or closed)
+ * loses the upload to the next context that steps it, so the texture never stays stuck.
  * No mipmaps: 3D-tile textures never had any.
  */
 class StagedBitmapTexture private constructor(
@@ -41,6 +44,8 @@ class StagedBitmapTexture private constructor(
     private val lock = Any()
     /** The draw context whose GL thread is uploading this texture; null before the first step and after the end. */
     private val owner = AtomicReference<DrawContext?>(null)
+    /** When [owner] last ran a step, on [clockOrigin]. */
+    @Volatile private var ownerStepNanos = 0L
     private var allocated = false
     private var nextStrip = 0
     private val stripCount = (height + STRIP_ROWS - 1) / STRIP_ROWS
@@ -63,7 +68,18 @@ class StagedBitmapTexture private constructor(
 
     override fun canUploadStep(dc: DrawContext): Boolean {
         val current = owner.get()
-        return current == null || current === dc
+        return current == null || current === dc || isOwnerStalled()
+    }
+
+    private fun isOwnerStalled() = now() - ownerStepNanos > OWNER_STALL_NANOS
+
+    /** Makes [dc] the owner unless another context owns the upload and is still making progress. Under [lock]. */
+    private fun claimUpload(dc: DrawContext): Boolean {
+        val current = owner.get()
+        if (current != null && current !== dc && !isOwnerStalled()) return false
+        owner.set(dc)
+        ownerStepNanos = now()
+        return true
     }
 
     override fun uploadStep(dc: DrawContext): Boolean {
@@ -72,7 +88,7 @@ class StagedBitmapTexture private constructor(
 
     private fun lockedUploadStep(dc: DrawContext): Boolean {
         if (isUploadComplete) return true
-        if (!owner.compareAndSet(null, dc) && owner.get() !== dc) return false // another GL context is uploading it
+        if (!claimUpload(dc)) return false // another GL context is uploading it
         val source = source ?: return true
         val previous = dc.currentTexture
         try {
@@ -152,6 +168,12 @@ class StagedBitmapTexture private constructor(
         const val STRIP_ROWS = 256
         /** Textures with fewer pixels upload in one call, as a [BitmapTexture]. */
         const val MIN_STAGED_PIXELS = 1024 * 1024
+        /** How long an owner may make no progress before another GL context takes the upload over. */
+        const val OWNER_STALL_NANOS = 500_000_000L
+
+        private val clockOrigin = TimeSource.Monotonic.markNow()
+
+        private fun now() = clockOrigin.elapsedNow().inWholeNanoseconds
 
         /** A staged texture for [bitmap], which it takes over; null if the bitmap is too small or not RGBA. */
         fun fromBitmap(bitmap: Bitmap): StagedBitmapTexture? {
