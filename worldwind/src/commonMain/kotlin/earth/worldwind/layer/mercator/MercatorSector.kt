@@ -20,9 +20,10 @@ open class MercatorSector(
     }
 
     override fun computeLastRow(tileDelta: Angle, latitude: Angle): Int {
-        var row = ceil(getY(latitude) * getTilesY(tileDelta) - 1).toInt()
-        // if max latitude is in the first row, set the max row to 0
-        if (latitude.inDegrees - minLatitude.inDegrees < tileDelta.inDegrees) row = 0
+        val y = getY(latitude) * getTilesY(tileDelta)
+        var row = ceil(y - 1).toInt()
+        // if max latitude is in the first row, set the max row to 0; rows are Mercator, not degrees, high
+        if (y < 1.0) row = 0
         return row
     }
 

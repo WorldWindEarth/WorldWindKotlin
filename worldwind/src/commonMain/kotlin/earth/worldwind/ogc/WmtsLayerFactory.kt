@@ -3,9 +3,13 @@ package earth.worldwind.ogc
 import com.eygraber.uri.Uri
 import earth.worldwind.geom.Angle.Companion.toRadians
 import earth.worldwind.geom.Ellipsoid
+import earth.worldwind.geom.Location
 import earth.worldwind.geom.Location.Companion.fromDegrees
+import earth.worldwind.geom.Sector
 import earth.worldwind.geom.Sector.Companion.fromDegrees
 import earth.worldwind.layer.cache.TileSourceFactoryAdapter
+import earth.worldwind.layer.mercator.MercatorSector
+import earth.worldwind.layer.mercator.MercatorTiledSurfaceImage
 import earth.worldwind.ogc.WmtsTileFactory.Companion.TILE_COL_TEMPLATE
 import earth.worldwind.ogc.WmtsTileFactory.Companion.TILE_MATRIX_TEMPLATE
 import earth.worldwind.ogc.WmtsTileFactory.Companion.TILE_ROW_TEMPLATE
@@ -26,6 +30,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.decodeFromString
 import nl.adaptivity.xmlutil.serialization.XML
+import kotlin.math.abs
 
 object WmtsLayerFactory {
     private const val SERVICE = "WMTS"
@@ -34,6 +39,14 @@ object WmtsLayerFactory {
     private const val STYLE_TEMPLATE = "{style}"
     private const val TILE_MATRIX_SET_TEMPLATE = "{TileMatrixSet}"
     private val compatibleImageFormats = listOf("image/png", "image/jpg", "image/jpeg", "image/gif", "image/bmp")
+    /** EPSG:3857 and the older codes servers still give it, written in any of the usual URN / URL / short forms. */
+    private val webMercatorCodes = setOf("3857", "900913", "3785", "102100", "102113")
+    /** Half the width of the Web Mercator world in metres: the standard grid's top left corner is (-it, it). */
+    private const val WEB_MERCATOR_HALF_WORLD = 20037508.342789244
+    /** Metres the top left corner may be off the standard one: servers round it to a few decimals. */
+    private const val CORNER_TOLERANCE = 1.0
+    /** Relative error allowed between a matrix's width from its scale and the world's: servers round scales. */
+    private const val SCALE_TOLERANCE = 0.01
     private val xml = XML.v1 { policy { ignoreUnknownChildren() } }
 
     /**
@@ -44,6 +57,10 @@ object WmtsLayerFactory {
      * undecodable does the factory issue an online `GetCapabilities` request. The cache
      * subsystem is not consulted here — see the canonical 2-step
      * `factory + ContentManager.attachCache` pattern.
+     *
+     * The layer is built on a CRS84 / EPSG:4326 tile matrix set when the layer offers one, and
+     * otherwise on a Web Mercator (EPSG:3857) set on the standard world grid, as
+     * `GoogleMapsCompatible` is; any other set fails with "Tile Schemes Not Compatible".
      */
     suspend fun createLayer(
         serviceAddress: String, layerName: String,
@@ -61,11 +78,19 @@ object WmtsLayerFactory {
         requireNotNull(layer) {
             makeMessage("WmtsLayerFactory", "createLayer", "Specified layer name was not found")
         }
-        val tileMatrixSet = determineCompatibleTileMatrixSet(layer.layerSupportedTileMatrixSets) ?: error(
+        // A geographic set first, so layers that offer both projections keep drawing as before
+        val tileMatrixSet = determineCompatibleTileMatrixSet(layer.layerSupportedTileMatrixSets)
+        if (tileMatrixSet != null) {
+            val (template, imageFormat) = resolveTemplateAndFormat(layer, tileMatrixSet.identifier)
+            val surfaceImage = createWmtsSurfaceImage(layer, tileMatrixSet, template, imageFormat)
+            return createWmtsImageLayer(serviceAddress, xmlText, layer, imageFormat, displayName, surfaceImage)
+        }
+        val mercatorSet = determineWebMercatorTileMatrixSet(layer.layerSupportedTileMatrixSets) ?: error(
             makeMessage("WmtsLayerFactory", "createLayer", "Tile Schemes Not Compatible")
         )
-        val (template, imageFormat) = resolveTemplateAndFormat(layer, tileMatrixSet)
-        return createWmtsImageLayer(serviceAddress, xmlText, layer, tileMatrixSet, template, imageFormat, displayName)
+        val (template, imageFormat) = resolveTemplateAndFormat(layer, mercatorSet.identifier)
+        val surfaceImage = createWebMercatorSurfaceImage(layer, mercatorSet, template, imageFormat)
+        return createWmtsImageLayer(serviceAddress, xmlText, layer, imageFormat, displayName, surfaceImage)
     }
 
     /**
@@ -116,14 +141,14 @@ object WmtsLayerFactory {
 
     private fun createWmtsImageLayer(
         serviceAddress: String, serviceMetadata: String, wmtsLayer: WmtsLayer,
-        tileMatrixSet: TileMatrixSet, template: String, imageFormat: String, name: String?,
+        imageFormat: String, name: String?, tiledSurfaceImage: TiledSurfaceImage,
     ) = WmtsImageLayer(
         serviceAddress = serviceAddress,
         serviceMetadata = serviceMetadata,
         layerName = wmtsLayer.identifier,
         imageFormat = imageFormat,
         name = name ?: wmtsLayer.title,
-        tiledSurfaceImage = createWmtsSurfaceImage(wmtsLayer, tileMatrixSet, template, imageFormat),
+        tiledSurfaceImage = tiledSurfaceImage,
     )
 
     private fun createWmtsSurfaceImage(
@@ -139,13 +164,41 @@ object WmtsLayerFactory {
         return TiledSurfaceImage(tileFactory, levelSet)
     }
 
+    /**
+     * A Web Mercator layer on the existing Mercator tiling: level `i` is the set's `i`-th tile
+     * matrix, so [WmtsTileSource] maps its `(z, x, y)` straight onto TileMatrix, TileCol and
+     * TileRow, and [TileSourceFactoryAdapter] reprojects each tile as it does for XYZ layers.
+     * The sector is the layer's WGS84 bounding box within the Mercator latitudes, so no tile is
+     * asked for outside the data.
+     */
+    private fun createWebMercatorSurfaceImage(
+        wmtsLayer: WmtsLayer, tileMatrixSet: WebMercatorTileMatrixSet, template: String, imageFormat: String,
+    ): TiledSurfaceImage {
+        val tileOrigin = MercatorSector()
+        val sector = wmtsLayer.wgs84BoundingBox?.sector?.let { box ->
+            Sector(box).takeIf { it.intersect(tileOrigin) }?.let { MercatorSector.fromSector(it) }
+        } ?: MercatorSector()
+        val divisor = 1 shl tileMatrixSet.firstZoom
+        val levelSet = LevelSet(
+            sector, tileOrigin, Location(tileOrigin.deltaLatitude / divisor, tileOrigin.deltaLongitude / divisor),
+            tileMatrixSet.tileMatrices.size, tileMatrixSet.tileSize, tileMatrixSet.tileSize,
+        )
+        val networkSource = WmtsTileSource(
+            template = template,
+            tileMatrixIdentifiers = tileMatrixSet.tileMatrices,
+            imageFormat = imageFormat,
+        )
+        return MercatorTiledSurfaceImage(TileSourceFactoryAdapter(networkSource, imageFormat), levelSet)
+    }
+
     /** Pick a RESTful ResourceURL template if available, falling back to KVP. Returns
      *  `(template, imageFormat)` for [WmtsTileSource]. */
-    private fun resolveTemplateAndFormat(wmtsLayer: WmtsLayer, tileMatrixSet: TileMatrixSet): Pair<String, String> {
+    private fun resolveTemplateAndFormat(wmtsLayer: WmtsLayer, tileMatrixSetIdentifier: String): Pair<String, String> {
         for (resourceUrl in wmtsLayer.resourceUrls) if (compatibleImageFormats.contains(resourceUrl.format)) {
             val template = resourceUrl.template
-                .replace(STYLE_TEMPLATE, wmtsLayer.styles[0].identifier)
-                .replace(TILE_MATRIX_SET_TEMPLATE, tileMatrixSet.identifier)
+                // Servers spell it {style} or {Style}
+                .replace(STYLE_TEMPLATE, wmtsLayer.styles[0].identifier, ignoreCase = true)
+                .replace(TILE_MATRIX_SET_TEMPLATE, tileMatrixSetIdentifier)
             return template to resourceUrl.format
         }
         val baseUrl = determineKvpUrl(wmtsLayer)
@@ -155,7 +208,7 @@ object WmtsLayerFactory {
             )
             val styleIdentifier = wmtsLayer.styles[0].identifier
             val template = buildWmtsKvpTemplate(
-                baseUrl, wmtsLayer.identifier, imageFormat, styleIdentifier, tileMatrixSet.identifier
+                baseUrl, wmtsLayer.identifier, imageFormat, styleIdentifier, tileMatrixSetIdentifier
             )
             return template to imageFormat
         }
@@ -271,6 +324,61 @@ object WmtsLayerFactory {
     }
 
     /**
+     * The first Web Mercator set on the standard world grid, as `GoogleMapsCompatible` is: square
+     * tiles of one size, the top left corner at the world's, and matrices of `2^z × 2^z` tiles,
+     * each twice the previous one across, that cover the whole world at their scale. Matrices are
+     * taken coarsest first and up to the first one that breaks the pattern.
+     */
+    private fun determineWebMercatorTileMatrixSet(tileMatrixSets: List<WmtsTileMatrixSet>): WebMercatorTileMatrixSet? {
+        for (tileMatrixSet in tileMatrixSets) {
+            if (!isWebMercatorCrs(tileMatrixSet.supportedCrs)) continue
+            val tileMatrices = mutableListOf<String>()
+            var tileSize = 0
+            var firstZoom = 0
+            var previousWidth = 0
+            for (tileMatrix in tileMatrixSet.tileMatrices.sortedByDescending { it.scaleDenominator }) {
+                val width = tileMatrix.matrixWidth
+                val isOnGrid = tileMatrix.tileWidth > 0 && tileMatrix.tileWidth == tileMatrix.tileHeight &&
+                    width > 0 && width == tileMatrix.matrixHeight && width and (width - 1) == 0 &&
+                    (tileSize == 0 || tileMatrix.tileWidth == tileSize) &&
+                    (previousWidth == 0 || width == 2 * previousWidth) &&
+                    isWorldCorner(tileMatrix.topLeftCorner) &&
+                    coversWorld(tileMatrix.scaleDenominator, tileMatrix.tileWidth, width)
+                if (!isOnGrid) break
+                if (tileMatrices.isEmpty()) {
+                    tileSize = tileMatrix.tileWidth
+                    firstZoom = width.countTrailingZeroBits()
+                }
+                tileMatrices.add(tileMatrix.identifier)
+                previousWidth = width
+            }
+            if (tileMatrices.isNotEmpty()) {
+                return WebMercatorTileMatrixSet(tileMatrixSet.identifier, tileMatrices, firstZoom, tileSize)
+            }
+        }
+        return null
+    }
+
+    /** Whether [crs] names Web Mercator: an EPSG (or ESRI) code from [webMercatorCodes] at its end. */
+    private fun isWebMercatorCrs(crs: String): Boolean {
+        val code = crs.trim().substringAfterLast(':').substringAfterLast('/')
+        return code in webMercatorCodes && (crs.contains("EPSG", ignoreCase = true) || crs.contains("ESRI", ignoreCase = true))
+    }
+
+    /** Whether [topLeftCorner], easting then northing, is the Web Mercator world's top left corner. */
+    private fun isWorldCorner(topLeftCorner: String): Boolean {
+        val values = topLeftCorner.trim().split("\\s+".toRegex()).mapNotNull { it.toDoubleOrNull() }
+        return values.size == 2 && abs(values[0] + WEB_MERCATOR_HALF_WORLD) <= CORNER_TOLERANCE &&
+            abs(values[1] - WEB_MERCATOR_HALF_WORLD) <= CORNER_TOLERANCE
+    }
+
+    /** Whether [matrixWidth] tiles of [tileWidth] pixels at [scaleDenominator] span the Web Mercator world. */
+    private fun coversWorld(scaleDenominator: Double, tileWidth: Int, matrixWidth: Int): Boolean {
+        val span = scaleDenominator * PIXEL_SIZE * tileWidth * matrixWidth
+        return abs(span / (2 * WEB_MERCATOR_HALF_WORLD) - 1.0) <= SCALE_TOLERANCE
+    }
+
+    /**
      * Conducts a simple search through the [WmtsLayer]s distributed computing platform resources for a URL which
      * supports KVP queries to the WMTS. This method only looks at the first entry of every array of the layers 'GET'
      * retrieval methods.
@@ -292,6 +400,14 @@ object WmtsLayerFactory {
         val allowedValues = constraints[0].allowedValues
         return if (allowedValues.contains("KVP")) getMethods[0].url else null
     }
+
+    /** A Web Mercator set on the standard grid: its matrices coarsest first, the first one `2^firstZoom` tiles across. */
+    private class WebMercatorTileMatrixSet(
+        val identifier: String,
+        val tileMatrices: List<String>,
+        val firstZoom: Int,
+        val tileSize: Int,
+    )
 
     private class TileMatrixSet(
         val identifier: String,
