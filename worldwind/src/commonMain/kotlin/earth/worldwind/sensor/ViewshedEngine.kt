@@ -1,6 +1,9 @@
 package earth.worldwind.sensor
 
 import earth.worldwind.globe.Globe
+import earth.worldwind.util.Logger.WARN
+import earth.worldwind.util.Logger.logMessage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -21,6 +24,7 @@ import kotlin.time.TimeSource
  * or when its pose moved by more than the elevation data resolves, half a cell in position or
  * a cell's angle at its range in aim. One sweep in flight per sensor; a later pose waits for it
  * and then wins. Results come back on [scope]'s thread, through the listener given with [add].
+ * A sweep that fails is logged and tried again once the tiles or the pose change.
  */
 class ViewshedEngine(
     /** The elevation tiles to sweep over, shared with a footprint solver when there is one. */
@@ -50,7 +54,9 @@ class ViewshedEngine(
         var viewshed: Viewshed? = null
         var job: Job? = null
         var generation = -1L
-        val pose = DoubleArray(8)
+        /** Whether the last sweep failed, for [generation] and [pose]. */
+        var isFailed = false
+        val pose = DoubleArray(9)
     }
 
     private val entries = mutableListOf<Entry>()
@@ -90,7 +96,16 @@ class ViewshedEngine(
                 try {
                     val started = TimeSource.Monotonic.markNow()
                     val withMask = buildsHiddenMasks
-                    val viewshed = withContext(worker) { solver.sweep(input).also { if (withMask) it.hiddenMask() } }
+                    val viewshed = try {
+                        withContext(worker) { solver.sweep(input).also { if (withMask) it.hiddenMask() } }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        logMessage(WARN, "ViewshedEngine", "update", "Sweep failed", e)
+                        entry.isFailed = true
+                        return@launch
+                    }
+                    entry.isFailed = false
                     lastSweepMillis = started.elapsedNow().inWholeMicroseconds / 1000.0
                     account()
                     entry.viewshed = viewshed
@@ -105,8 +120,14 @@ class ViewshedEngine(
     }
 
     private fun needsSweep(entry: Entry, generation: Long): Boolean {
+        if (entry.isFailed) return entry.generation != generation || hasMoved(entry)
         val viewshed = entry.viewshed ?: return true
         if (entry.generation != generation || !viewshed.isComplete) return true
+        return hasMoved(entry) || entry.sensor.maxRange != viewshed.sensor.maxRange
+    }
+
+    /** Whether the sensor moved, turned or changed its frame since [recordPose] by more than the elevation data resolves. */
+    private fun hasMoved(entry: Entry): Boolean {
         val sensor = entry.sensor
         val pose = entry.pose
         val cell = tiles.cellDegrees * DemTileCache.METERS_PER_DEGREE
@@ -120,8 +141,7 @@ class ViewshedEngine(
         if (abs(wrap(sensor.azimuth.inRadians - pose[3])) > angleThreshold) return true
         if (abs(sensor.depression.inRadians - pose[4]) > angleThreshold) return true
         if (abs(wrap(sensor.roll.inRadians - pose[5])) > angleThreshold) return true
-        if (sensor.horizontalFov.inRadians != pose[6] || sensor.verticalFov.inRadians != pose[7]) return true
-        return sensor.maxRange != viewshed.sensor.maxRange
+        return sensor.horizontalFov.inRadians != pose[6] || sensor.verticalFov.inRadians != pose[7] || sensor.maxRange != pose[8]
     }
 
     private fun recordPose(entry: Entry) {
@@ -135,6 +155,7 @@ class ViewshedEngine(
         pose[5] = sensor.roll.inRadians
         pose[6] = sensor.horizontalFov.inRadians
         pose[7] = sensor.verticalFov.inRadians
+        pose[8] = sensor.maxRange
     }
 
     private fun account() {
