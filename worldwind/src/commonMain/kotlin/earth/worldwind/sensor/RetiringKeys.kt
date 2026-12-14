@@ -35,8 +35,10 @@ internal class RetiringKeys<K>(private val framesKept: Int) {
             val entry = entries.next()
             val unused = entry.value + 1
             if (unused > framesKept) {
+                // Read the key first: Kotlin/JS invalidates an entry once it is removed
+                val key = entry.key
                 entries.remove()
-                retire(entry.key)
+                retire(key)
             } else {
                 entry.setValue(unused)
             }
