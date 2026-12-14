@@ -11,22 +11,26 @@ import earth.worldwind.layer.atmosphere.scattering.AtmosphereParameters.Companio
 import earth.worldwind.render.RenderResource
 import earth.worldwind.util.kgl.*
 import kotlin.concurrent.Volatile
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeSource
 
 /**
- * One draw of the precomputation: [kernel] into [target], added to what the target holds when [isAdditive].
- * [cost] is the share of a frame's budget one layer of it takes.
+ * One pass of the precomputation: [kernel] into [target], added to what the target holds when [isAdditive]. A layer
+ * is drawn in [strips] bands of rows, each one step; [cost] is the share of a frame's budget a step takes.
  */
 internal data class ScatteringPass(
     val kernel: ScatteringKernel, val target: ScatteringTable, val order: Int = 0,
-    val isAdditive: Boolean = false, val cost: Double = LIGHT_COST
+    val isAdditive: Boolean = false, val strips: Int = 1, val cost: Double = LIGHT_COST
 ) {
     val layers get() = if (target.is3D) SCATTERING_DEPTH else 1
+    val steps get() = layers * strips
 
     companion object {
         /** Layers of the lighter kernels drawn in a frame: 16. */
         const val LIGHT_COST = 1.0 / 16
-        /** The scattering density sums 512 directions a texel: 4 layers a frame. */
-        const val DENSITY_COST = 1.0 / 4
+        /** The scattering density sums 512 directions a texel: a layer in 8 bands, 4 layers a frame at most. */
+        const val DENSITY_STRIPS = 8
+        const val DENSITY_COST = 1.0 / (4 * DENSITY_STRIPS)
 
         /**
          * The reference's precomputation as single-target draws. Each integral is drawn once into a scratch table and
@@ -42,7 +46,7 @@ internal data class ScatteringPass(
 
             for (order in 2..scatteringOrders) {
                 // Reads the irradiance of the order before the last, so it runs before that is replaced.
-                add(ScatteringPass(ScatteringKernel.SCATTERING_DENSITY, ScatteringTable.DELTA_DENSITY, order, cost = DENSITY_COST))
+                add(ScatteringPass(ScatteringKernel.SCATTERING_DENSITY, ScatteringTable.DELTA_DENSITY, order, strips = DENSITY_STRIPS, cost = DENSITY_COST))
                 add(ScatteringPass(ScatteringKernel.INDIRECT_IRRADIANCE, ScatteringTable.DELTA_IRRADIANCE, order - 1))
                 add(ScatteringPass(ScatteringKernel.COPY_2D, ScatteringTable.IRRADIANCE, isAdditive = true))
                 add(ScatteringPass(ScatteringKernel.MULTIPLE_SCATTERING, ScatteringTable.DELTA_MULTIPLE))
@@ -53,13 +57,19 @@ internal data class ScatteringPass(
 }
 
 /**
- * The precomputed scattering tables of one atmosphere, and the precomputation that fills them a few layers a frame so
- * no frame stalls. Until [state] is [State.READY] the atmosphere layer draws its analytic atmosphere.
+ * The precomputed scattering tables of one atmosphere, and the precomputation that fills them a few steps a frame so
+ * no frame stalls: a frame stops at [TIME_BUDGET], or at its count of steps where the driver does not wait in
+ * `finish`. Until [state] is [State.READY] the atmosphere layer draws its analytic atmosphere.
+ *
+ * Windows that share a resource cache share the tables. The first to draw computes them: a framebuffer belongs to one
+ * context, and the others draw the analytic atmosphere until it is done.
  *
  * Needs 3D textures and rendering to half-float textures (GLES 3 with `EXT_color_buffer_half_float`, WebGL 2 with
  * `EXT_color_buffer_float`, GL 3.3); without them [state] becomes [State.UNSUPPORTED].
  */
-internal class ScatteringTables(val parameters: AtmosphereParameters = AtmosphereParameters()) : RenderResource {
+internal class ScatteringTables(
+    val parameters: AtmosphereParameters = AtmosphereParameters(), private val timeSource: TimeSource = TimeSource.Monotonic
+) : RenderResource {
     enum class State { PENDING, READY, UNSUPPORTED }
 
     /** Written by the draw thread, read by the render thread a frame later. */
@@ -76,36 +86,38 @@ internal class ScatteringTables(val parameters: AtmosphereParameters = Atmospher
     private val programs = arrayOfNulls<ScatteringKernelProgram>(ScatteringKernel.entries.size)
     private var framebuffer = KglFramebuffer.NONE
     private var savedFramebuffer = KglFramebuffer.NONE
-    private var contextVersion = -1L
+    private var owner: DrawContext? = null
+    private var ownerVersion = -1L
     private var passIndex = 0
-    private var layerIndex = 0
+    private var stepIndex = 0
 
     /**
      * Draws the next part of the precomputation, a frame's budget of it, and leaves the GL state as WorldWind expects
      * it. Call on the draw thread while [state] is [State.PENDING].
      */
     fun precompute(dc: DrawContext) {
-        if (contextVersion != dc.contextVersion) forgetContext(dc)
-        if (state != State.PENDING) return
+        if (state != State.PENDING || !isOwner(dc)) return
         if (!dc.gl.supportsTexture3D || !begin(dc)) {
             fail(dc)
             return
         }
 
+        val start = timeSource.markNow()
         var budget = 1.0
-        while (budget > 0 && passIndex < plan.size) {
+        do {
             val pass = plan[passIndex]
-            if (!draw(dc, pass, layerIndex)) {
+            if (!draw(dc, pass, stepIndex)) {
                 end(dc)
                 fail(dc)
                 return
             }
+            dc.gl.finish() // so the time taken is the GPU's, not that of queueing the draw
             budget -= pass.cost
-            if (++layerIndex == pass.layers) {
-                layerIndex = 0
+            if (++stepIndex == pass.steps) {
+                stepIndex = 0
                 passIndex++
             }
-        }
+        } while (budget > 0 && passIndex < plan.size && start.elapsedNow() < TIME_BUDGET)
         end(dc)
 
         if (passIndex == plan.size) {
@@ -118,8 +130,9 @@ internal class ScatteringTables(val parameters: AtmosphereParameters = Atmospher
         for (table in ScatteringTable.entries) deleteTexture(dc, table)
         releaseScratch(dc)
         state = State.PENDING
+        owner = null
         passIndex = 0
-        layerIndex = 0
+        stepIndex = 0
     }
 
     /** Binds [table] to [unit], through the draw context's cache for a 2D texture; the 3D target has none. */
@@ -135,15 +148,21 @@ internal class ScatteringTables(val parameters: AtmosphereParameters = Atmospher
         dc.gl.bindTexture(GL_TEXTURE_3D, KglTexture.NONE)
     }
 
-    /** A new GL context holds none of the old one's objects: start over without deleting anything. */
-    private fun forgetContext(dc: DrawContext) {
-        contextVersion = dc.contextVersion
-        textures.fill(KglTexture.NONE)
-        programs.fill(null)
-        framebuffer = KglFramebuffer.NONE
-        state = State.PENDING
-        passIndex = 0
-        layerIndex = 0
+    /**
+     * Whether [dc] is the window that computes the tables: the first to ask. When its context is replaced while the
+     * cache lives on, other contexts keep the shared textures alive and only the framebuffer is gone with the old one.
+     */
+    private fun isOwner(dc: DrawContext): Boolean {
+        if (owner == null) {
+            owner = dc
+            ownerVersion = dc.contextVersion
+        }
+        if (dc !== owner) return false
+        if (ownerVersion != dc.contextVersion) {
+            ownerVersion = dc.contextVersion
+            framebuffer = KglFramebuffer.NONE
+        }
+        return true
     }
 
     /** Creates what is missing and sets the state every pass draws with; false when the device cannot draw them. */
@@ -164,7 +183,7 @@ internal class ScatteringTables(val parameters: AtmosphereParameters = Atmospher
         }
 
         // New texture storage is undefined, and the sky's irradiance is accumulated from nothing.
-        if (passIndex == 0 && layerIndex == 0) {
+        if (passIndex == 0 && stepIndex == 0) {
             gl.framebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, irradiance, 0)
             gl.clearColor(0f, 0f, 0f, 0f)
             gl.clear(GL_COLOR_BUFFER_BIT)
@@ -181,8 +200,9 @@ internal class ScatteringTables(val parameters: AtmosphereParameters = Atmospher
         return true
     }
 
-    private fun draw(dc: DrawContext, pass: ScatteringPass, layer: Int): Boolean {
+    private fun draw(dc: DrawContext, pass: ScatteringPass, step: Int): Boolean {
         val gl = dc.gl
+        val layer = step / pass.strips
         val program = programs[pass.kernel.ordinal]
             ?: ScatteringKernelProgram(pass.kernel, parameters).also { programs[pass.kernel.ordinal] = it }
         if (!program.useProgram(dc)) return false
@@ -200,7 +220,13 @@ internal class ScatteringTables(val parameters: AtmosphereParameters = Atmospher
             gl.viewport(0, 0, width(pass.target), height(pass.target))
         }
         if (pass.isAdditive) gl.enable(GL_BLEND) else gl.disable(GL_BLEND)
+        if (pass.strips > 1) {
+            val rows = SCATTERING_HEIGHT / pass.strips
+            gl.enable(GL_SCISSOR_TEST)
+            gl.scissor(0, step % pass.strips * rows, SCATTERING_WIDTH, rows)
+        }
         gl.drawArrays(GL_TRIANGLE_STRIP, 0, 4)
+        if (pass.strips > 1) gl.disable(GL_SCISSOR_TEST)
 
         pass.kernel.inputs.forEachIndexed { unit, table -> if (table.is3D) unbind3D(dc, GL_TEXTURE0 + unit) }
         return true
@@ -230,7 +256,8 @@ internal class ScatteringTables(val parameters: AtmosphereParameters = Atmospher
             programs[i]?.release(dc)
             programs[i] = null
         }
-        if (framebuffer.isValid()) dc.gl.deleteFramebuffer(framebuffer)
+        // In another window's context the name is not this framebuffer, and may be one of that window's own.
+        if (framebuffer.isValid() && dc === owner) dc.gl.deleteFramebuffer(framebuffer)
         framebuffer = KglFramebuffer.NONE
     }
 
@@ -274,6 +301,8 @@ internal class ScatteringTables(val parameters: AtmosphereParameters = Atmospher
 
     companion object {
         val KEY = ScatteringTables::class
+        /** The time a frame gives the precomputation; it always draws one step. */
+        val TIME_BUDGET = 8.milliseconds
         /** What the three kept tables take, for the resource cache: the scattering table is nearly all of it. */
         const val BYTE_COUNT = SCATTERING_WIDTH * SCATTERING_HEIGHT * SCATTERING_DEPTH * 8 +
             (TRANSMITTANCE_WIDTH * TRANSMITTANCE_HEIGHT + IRRADIANCE_WIDTH * IRRADIANCE_HEIGHT) * 8

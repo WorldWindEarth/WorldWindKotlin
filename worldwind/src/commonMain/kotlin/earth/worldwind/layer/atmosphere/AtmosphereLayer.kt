@@ -45,7 +45,7 @@ open class AtmosphereLayer: AbstractLayer("Atmosphere") {
      */
     var isPrecomputedScattering = false
     /** Exposure of the precomputed atmosphere: its radiance is tone mapped as `1 - exp(-radiance * exposure)`. */
-    var scatteringExposure = 10f
+    var scatteringExposure = 4f
     protected val activeLightDirection = Vec3()
     private val fullSphereSector = Sector().setFullSphere()
     private var atmosphereSpace: AtmosphereSpace? = null

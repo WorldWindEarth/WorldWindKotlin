@@ -202,15 +202,19 @@ internal class ScatteringLightProgram(parameters: AtmosphereParameters) : Scatte
 
 /**
  * The second ground pass, screened over the imagery (`haze + imagery * (1 - haze)`): the light scattered towards the
- * eye on the way from the ground. For the tone map `1 - exp(-x)` a screen is the exact sum of two radiances, where
- * adding the tone-mapped haze overflows to white. The night image is screened in with it on the dark side.
+ * eye on the way from the ground. The imagery is gamma encoded and the haze is light to add before the encoding, which
+ * blending cannot do: the screened amount is the one that makes the sum exact over mid-grey imagery. The encoded haze
+ * itself is exact over black only and washes everything else out. The night image is screened in on the dark side.
  */
 internal class ScatteringHazeProgram(parameters: AtmosphereParameters) : ScatteringGroundProgram(
-    parameters, "uniform sampler3D scatteringTexture; uniform sampler2D nightTexture; uniform float nightStrength;", """
+    parameters, """
+        uniform sampler3D scatteringTexture; uniform sampler2D nightTexture; uniform float nightStrength;
+        const float MID_GREY = 0.2176; // 0.5 decoded: pow(0.5, 2.2)
+    """, """
         vec3 transmittance;
         vec3 radiance = GetSkyRadianceToPoint(
             transmittanceTexture, scatteringTexture, camera, viewRay, pointDistance, sunDirection, transmittance);
-        vec3 haze = Gamma(ToneMap(radiance, exposure));
+        vec3 haze = clamp(Gamma(vec3(MID_GREY) + ToneMap(radiance, exposure)) * 2.0 - 1.0, 0.0, 1.0);
         float night = nightStrength * (1.0 - smoothstep(-0.05, 0.05, dot(normalize(point), sunDirection)));
         vec3 lights = texture(nightTexture, texCoord).rgb * transmittance * night;
         fragColor = vec4(vec3(1.0) - (vec3(1.0) - haze) * (vec3(1.0) - lights), 1.0);

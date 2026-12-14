@@ -7,6 +7,8 @@ import io.mockk.mockk
 import io.mockk.verify
 import io.mockk.verifyOrder
 import kotlin.test.*
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TestTimeSource
 
 /** Runs the precomputation on a stub GL that builds every program and completes every framebuffer. */
 class ScatteringTablesTest {
@@ -35,13 +37,13 @@ class ScatteringTablesTest {
     }
 
     @Test
-    fun thePrecomputationIsSpreadOverFramesAndDrawsEveryLayerOnce() {
+    fun thePrecomputationIsSpreadOverFramesAndDrawsEveryStepOnce() {
         val frames = precomputeToTheEnd()
 
         val plan = ScatteringPass.plan(tables.parameters.scatteringOrders)
         assertEquals(ScatteringTables.State.READY, tables.state)
         assertTrue(frames in 20..120, "$frames frames")
-        verify(exactly = plan.sumOf { it.layers }) { gl.drawArrays(GL_TRIANGLE_STRIP, 0, 4) }
+        verify(exactly = plan.sumOf { it.steps }) { gl.drawArrays(GL_TRIANGLE_STRIP, 0, 4) }
     }
 
     @Test
@@ -52,8 +54,64 @@ class ScatteringTablesTest {
         while (tables.state == ScatteringTables.State.PENDING) {
             drawn = 0
             tables.precompute(dc)
-            assertTrue(drawn <= 17, "$drawn layers in a frame")
+            assertTrue(drawn <= 4 * ScatteringPass.DENSITY_STRIPS, "$drawn steps in a frame")
         }
+    }
+
+    @Test
+    fun aFrameStopsAtItsTimeBudgetAfterAtLeastOneStep() {
+        val time = TestTimeSource()
+        val timed = ScatteringTables(timeSource = time)
+        var drawn = 0
+        every { gl.drawArrays(any(), any(), any()) } answers { drawn++ }
+        every { gl.finish() } answers { time += 5.milliseconds }
+
+        timed.precompute(dc)
+        assertEquals(2, drawn, "8 ms of 5 ms steps")
+
+        every { gl.finish() } answers { time += 50.milliseconds }
+        timed.precompute(dc)
+        assertEquals(3, drawn, "a slow step is still drawn")
+    }
+
+    @Test
+    fun theScatteringDensityIsDrawnInBandsOfRows() {
+        val bands = mutableListOf<Int>()
+        every { gl.scissor(0, capture(bands), 256, 16) } returns Unit
+
+        precomputeToTheEnd()
+
+        assertEquals(3 * 32 * ScatteringPass.DENSITY_STRIPS, bands.size)
+        assertEquals(listOf(0, 16, 32, 48, 64, 80, 96, 112), bands.take(8))
+        verifyOrder {
+            gl.enable(GL_SCISSOR_TEST)
+            gl.disable(GL_SCISSOR_TEST)
+        }
+    }
+
+    @Test
+    fun aSecondWindowOnTheSameCacheLeavesThePrecomputationToTheFirst() {
+        val other = DrawContext(gl)
+        tables.precompute(dc)
+        var drawn = 0
+        every { gl.drawArrays(any(), any(), any()) } answers { drawn++ }
+
+        repeat(10) { tables.precompute(other) }
+        assertEquals(0, drawn)
+        assertEquals(ScatteringTable.entries.size, textureCount)
+
+        precomputeToTheEnd()
+        assertEquals(ScatteringTables.State.READY, tables.state)
+    }
+
+    @Test
+    fun anotherWindowReleasingTheTablesKeepsItsOwnFramebuffers() {
+        tables.precompute(dc)
+
+        tables.release(DrawContext(gl))
+
+        verify(exactly = 0) { gl.deleteFramebuffer(any()) }
+        verify(exactly = ScatteringTable.entries.size) { gl.deleteTexture(any()) }
     }
 
     @Test
@@ -124,13 +182,17 @@ class ScatteringTablesTest {
     }
 
     @Test
-    fun aLostContextStartsThePrecomputationOver() {
-        precomputeToTheEnd()
-
-        dc.contextLost()
+    fun aLostContextOfTheWindowGoesOnWithANewFramebufferAndTheSharedTextures() {
         tables.precompute(dc)
 
-        assertEquals(ScatteringTables.State.PENDING, tables.state)
-        assertEquals(ScatteringTable.entries.size * 2, textureCount)
+        dc.contextLost()
+        precomputeToTheEnd()
+
+        assertEquals(ScatteringTables.State.READY, tables.state)
+        assertEquals(ScatteringTable.entries.size, textureCount)
+        verify(exactly = 2) { gl.createFramebuffer() }
+        verify(exactly = plan().sumOf { it.steps }) { gl.drawArrays(GL_TRIANGLE_STRIP, 0, 4) }
     }
+
+    private fun plan() = ScatteringPass.plan(tables.parameters.scatteringOrders)
 }

@@ -40,7 +40,7 @@ internal class ScatteringView {
     var space: AtmosphereSpace? = null
     /** Direction to the sun in the globe's Cartesian coordinates. */
     val lightDirection = Vec3()
-    var exposure = 10f
+    var exposure = 4f
     private val cameraPoint = Vec3()
     private val sunDirection = Vec3()
 

@@ -449,7 +449,7 @@ class JsWebKgl(val gl: WebGLRenderingContext) : WebKgl {
     ) {
         requireGl2().asDynamic().texImage3D(
             target, level, internalFormat, width, height, depth, border, format, type,
-            buffer?.unsafeCast<Int8Array>()
+            buffer?.asUint8Array()
         )
     }
     override fun texImage3D(
@@ -467,7 +467,7 @@ class JsWebKgl(val gl: WebGLRenderingContext) : WebKgl {
     ) {
         requireGl2().asDynamic().texSubImage3D(
             target, level, xoffset, yoffset, zoffset, width, height, depth, format, type,
-            buffer?.unsafeCast<Int8Array>()
+            buffer?.asUint8Array()
         )
     }
     override fun framebufferTextureLayer(target: Int, attachment: Int, texture: KglTexture, level: Int, layer: Int) {
