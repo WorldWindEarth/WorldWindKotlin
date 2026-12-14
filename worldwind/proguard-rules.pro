@@ -34,8 +34,8 @@
 -dontwarn com.j256.ormlite.**
 -keep class com.j256.ormlite.**
 -keep @com.j256.ormlite.table.DatabaseTable class * { *; }
-# Rows whose table name is given at runtime carry no @DatabaseTable (GpkgBlobRow, GpkgTileUserData): keep the
-# no-arg constructor OrmLite creates them with and the fields it maps.
+# Rows whose table name is given at runtime carry no @DatabaseTable (GpkgBlobRow): keep the no-arg constructor
+# OrmLite creates them with and the fields it maps.
 -keepclasseswithmembers class * {
     @com.j256.ormlite.field.DatabaseField <fields>;
     <init>();
