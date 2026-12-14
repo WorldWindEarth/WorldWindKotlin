@@ -2,6 +2,7 @@ package earth.worldwind
 
 import earth.worldwind.draw.BasicDrawableTerrain
 import earth.worldwind.draw.DrawContext
+import earth.worldwind.draw.GpuUploadLimits
 import earth.worldwind.frame.BasicFrameController
 import earth.worldwind.frame.Frame
 import earth.worldwind.frame.FrameController
@@ -118,6 +119,11 @@ open class WorldWind @JvmOverloads constructor(
      * Artificial restriction of far distance. Applied only if automatically calculated distance is grater.
      */
     var farDistanceLimit = 0.0
+    /**
+     * Limits on the time each frame may spend on GPU uploads (textures, imagery tiles) ahead of
+     * drawing. Set on the render thread; each frame carries the value to the GL thread.
+     */
+    var uploadLimits = GpuUploadLimits()
     /**
      * Context related to frame rendering phase
      */
@@ -565,6 +571,7 @@ open class WorldWind @JvmOverloads constructor(
 
         // Accumulate the Drawables in the frame's drawable queue and drawable terrain data structures.
         rc.uploadQueue = frame.uploadQueue
+        rc.gpuUploads = frame.gpuUploads
         rc.drawableQueue = frame.drawableQueue
         rc.drawableTerrain = frame.drawableTerrain
         rc.pickedObjects = frame.pickedObjects
@@ -602,6 +609,7 @@ open class WorldWind @JvmOverloads constructor(
             frame.hasShadowState = false
         }
         frame.hasGroundCoverageMask = rc.hasGroundCoverageMask
+        frame.uploadLimits = uploadLimits
         // Copy sectors so the GL thread reads stable values across the render / draw split.
         frame.groundCoverageRegions.clear()
         for (region in rc.groundCoverageRegions) frame.groundCoverageRegions.add(Sector(region))
@@ -613,6 +621,9 @@ open class WorldWind @JvmOverloads constructor(
             frame.surfaceOverlayProgram = rc.getShaderProgram { SurfaceOverlayProgram() }
             computeTerrainOverlayUvMatrices(frame)
         }
+
+        // Keep frames coming while budgeted GPU uploads remain.
+        if (!pickMode && dc.uploadScheduler.hasPendingUploads) rc.requestRedraw()
 
         // Propagate redraw requests submitted during rendering.
         val isRedrawRequested = !pickMode && rc.isRedrawRequested
@@ -711,6 +722,8 @@ open class WorldWind @JvmOverloads constructor(
 
         // Process the drawables in the frame's drawable queue and drawable terrain data structures.
         dc.uploadQueue = frame.uploadQueue
+        dc.gpuUploads = frame.gpuUploads
+        dc.uploadLimits = frame.uploadLimits
         dc.drawableQueue = frame.drawableQueue
         dc.drawableTerrain = frame.drawableTerrain
         dc.pickedObjects = frame.pickedObjects
@@ -735,7 +748,12 @@ open class WorldWind @JvmOverloads constructor(
         renderResourceCache.releaseEvictedResources(dc)
 
         // Snapshot upload stall for next frame's render-thread throttle feedback.
-        if (drawStart != null) rc.lastGLFrameWorkNanos = drawStart.elapsedNow().inWholeNanoseconds
+        if (drawStart != null) {
+            val frameWork = drawStart.elapsedNow().inWholeNanoseconds
+            rc.lastGLFrameWorkNanos = frameWork
+            // Size the next frame's upload budget from this frame's GL work.
+            dc.uploadScheduler.endFrame(frameWork)
+        }
 
         // Mark the end of a frame draw.
         if (!pickMode) frameMetrics?.endDrawing(dc)

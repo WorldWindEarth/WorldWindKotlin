@@ -6,6 +6,7 @@ import earth.worldwind.util.Logger.ERROR
 import earth.worldwind.util.Logger.logMessage
 import earth.worldwind.util.kgl.*
 import earth.worldwind.util.math.powerOfTwoCeiling
+import kotlin.time.TimeSource
 
 /**
  * @param format pixel format passed to `glTexImage2D` (e.g. `GL_RGBA`, `GL_DEPTH_COMPONENT`).
@@ -24,7 +25,7 @@ open class Texture(
     protected val isRT: Boolean = false,
     protected val internalFormat: Int = format,
     val target: Int = GL_TEXTURE_2D,
-) : RenderResource {
+) : RenderResource, GpuUpload {
     companion object {
         private const val TEXTURE_MAX_ANISOTROPY_EXT = 0x84FE
 
@@ -92,13 +93,53 @@ open class Texture(
         if (name.isValid()) deleteTexture(dc)
     }
 
+    /** True once the GL texture object exists — a subsequent [bindTexture] is a plain bind
+     *  with no image upload. Written on the GL thread; readers on the render thread see the
+     *  transition via the per-frame handoff, and a stale `false` merely defers work one
+     *  frame. */
+    open val isTextureCreated get() = name.isValid()
+
+    /** True once an upload of this texture failed; it is not attempted again, and binding it draws nothing. */
+    var isUploadFailed = false
+        protected set
+
+    override val isUploadComplete get() = isTextureCreated || isUploadFailed
+
+    override fun onUploadFailed() {
+        isUploadFailed = true
+    }
+
+    override val nextUploadStepKey get() =
+        GpuUpload.uploadStepKey(GpuUpload.STEP_CREATE, width, height, if (generateMipmaps) 1 else 0)
+
+    /** One step: creates the texture as its first bind would. */
+    override fun uploadStep(dc: DrawContext): Boolean {
+        if (!isTextureCreated) createTexture(dc)
+        return true
+    }
+
     fun getTextureName(dc: DrawContext): KglTexture {
-        if (!name.isValid()) createTexture(dc)
+        if (!name.isValid() && !isUploadFailed) createTextureCharged(dc)
         return name
     }
 
+    /**
+     * Creates the texture on demand (its first bind) and charges the time to the frame's upload
+     * budget, so uploads that bypass [earth.worldwind.draw.GpuUploadScheduler] still slow down
+     * the budgeted ones.
+     */
+    protected fun createTextureCharged(dc: DrawContext) {
+        if (dc.uploadScheduler.isRunningStep) {
+            createTexture(dc)
+        } else {
+            val start = TimeSource.Monotonic.markNow()
+            createTexture(dc)
+            dc.chargeUpload(start.elapsedNow().inWholeNanoseconds)
+        }
+    }
+
     open fun bindTexture(dc: DrawContext): Boolean {
-        if (!name.isValid()) createTexture(dc)
+        if (!name.isValid() && !isUploadFailed) createTextureCharged(dc)
         if (name.isValid()) {
             // [DrawContext.bindTexture] caches the active GL_TEXTURE_2D binding per texture
             // unit. For non-2D targets (e.g. GL_TEXTURE_CUBE_MAP) we bypass that cache and
