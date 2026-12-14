@@ -49,11 +49,8 @@ class GpuUploadSchedulerTest {
 
     @BeforeTest
     fun setUp() {
-        scheduler = FakeClockScheduler().apply {
-            minBudgetNanos = 4 * ms
-            maxBudgetNanos = 4 * ms
-        }
-        scheduler.endFrame(0) // budget = 4 ms
+        scheduler = FakeClockScheduler()
+        dc.uploadLimits = GpuUploadLimits(minBudgetNanos = 4 * ms, maxBudgetNanos = 4 * ms)
     }
 
     /** Runs one frame: requests [uploads], processes, and reports [frameWork] of other GL work. */
@@ -65,6 +62,13 @@ class GpuUploadSchedulerTest {
         val spent = scheduler.clock - before
         scheduler.endFrame(frameWork + spent + immediateBefore)
         return spent
+    }
+
+    /** The budget of the next frame after [frames] frames whose other GL work took [frameWork]. */
+    private fun budgetAfter(frames: Int, frameWork: Long): Long {
+        repeat(frames) { scheduler.endFrame(frameWork) }
+        scheduler.processUploads(dc, emptyList())
+        return scheduler.budgetNanos
     }
 
     private fun List<FakeUpload>.pending() = filterNot { it.isUploadComplete }
@@ -100,14 +104,19 @@ class GpuUploadSchedulerTest {
 
     @Test
     fun budgetIsTheTimeLeftByOtherGlWork() {
-        scheduler.minBudgetNanos = 1 * ms
-        scheduler.maxBudgetNanos = 8 * ms
-        repeat(20) { scheduler.endFrame(14 * ms) }
-        assertTrue(kotlin.math.abs(16_666_667L - 14 * ms - scheduler.budgetNanos) < 50_000L, "budget ${scheduler.budgetNanos}")
-        repeat(20) { scheduler.endFrame(2 * ms) }
-        assertEquals(8 * ms, scheduler.budgetNanos)
-        repeat(20) { scheduler.endFrame(30 * ms) }
-        assertEquals(1 * ms, scheduler.budgetNanos)
+        dc.uploadLimits = GpuUploadLimits(minBudgetNanos = 1 * ms, maxBudgetNanos = 8 * ms)
+        val budget = budgetAfter(20, 14 * ms)
+        assertTrue(kotlin.math.abs(16_666_667L - 14 * ms - budget) < 50_000L, "budget $budget")
+        assertEquals(8 * ms, budgetAfter(20, 2 * ms))
+        assertEquals(1 * ms, budgetAfter(20, 30 * ms))
+    }
+
+    @Test
+    fun changedLimitsApplyFromTheNextFrame() {
+        dc.uploadLimits = GpuUploadLimits(minBudgetNanos = 1 * ms, maxBudgetNanos = 8 * ms)
+        assertEquals(8 * ms, budgetAfter(20, 2 * ms))
+        dc.uploadLimits = GpuUploadLimits(minBudgetNanos = 1 * ms, maxBudgetNanos = 12 * ms)
+        assertEquals(12 * ms, budgetAfter(1, 2 * ms))
     }
 
     @Test
@@ -169,7 +178,7 @@ class GpuUploadSchedulerTest {
 
     @Test
     fun unbudgetedRunsEverythingRequested() {
-        scheduler.isBudgeted = false
+        dc.uploadLimits = GpuUploadLimits(isBudgeted = false)
         val uploads = List(10) { FakeUpload(5 * ms, 5 * ms) }
         frame(uploads)
         assertTrue(uploads.all { it.isUploadComplete })

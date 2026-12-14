@@ -171,6 +171,8 @@ open class DrawContext(val gl: Kgl) {
     var uploadQueue: UploadQueue? = null
     /** This frame's upload requests, handed to [uploadScheduler]. */
     var gpuUploads: List<GpuUpload>? = null
+    /** Limits on this frame's GPU upload budget, from [earth.worldwind.WorldWind.uploadLimits]. */
+    var uploadLimits = GpuUploadLimits()
     /** Runs GPU uploads under a per-frame time budget; lives across frames. */
     val uploadScheduler = GpuUploadScheduler()
     var drawableQueue: DrawableQueue? = null

@@ -18,8 +18,9 @@ import kotlin.time.TimeSource
  * whose cost is mostly copying.
  *
  * **Budget.** Each frame gets the time left over by the GL thread's other work:
- * [targetFrameNanos] minus the smoothed non-upload GL work of recent frames, kept within
- * [minBudgetNanos]..[maxBudgetNanos]. A device that draws its frame in 4 ms gets the maximum;
+ * [GpuUploadLimits.targetFrameNanos] minus the smoothed non-upload GL work of recent frames, kept
+ * within [GpuUploadLimits.minBudgetNanos]..[GpuUploadLimits.maxBudgetNanos]. The limits are the
+ * frame's [DrawContext.uploadLimits], so a change applies from the next frame on. A device that draws its frame in 4 ms gets the maximum;
  * one already over its frame time gets the minimum. Each frame stands alone: time a frame
  * does not use is not carried over.
  *
@@ -39,19 +40,12 @@ import kotlin.time.TimeSource
  * again are dropped, so tiles that left the view cost nothing.
  */
 open class GpuUploadScheduler {
-    /** When false, every requested upload runs to completion in the frame it is requested,
-     *  with no budget (for comparison runs). */
-    var isBudgeted = true
-    /** The frame time the budget aims for: 60 fps by default. */
-    var targetFrameNanos = 16_666_667L
-    var minBudgetNanos = 1_000_000L
-    var maxBudgetNanos = 8_000_000L
 
     /** True while uploads remain; the render thread reads it to keep frames coming. */
     @Volatile var hasPendingUploads = false
         private set
-    /** This frame's budget, for tests. */
-    var budgetNanos = 4_000_000L
+    /** This frame's budget, for tests. Set by [processUploads]. */
+    var budgetNanos = INITIAL_BUDGET_NANOS
         private set
     /** True while [processUploads] runs a step, so nested texture creation is not charged twice. */
     var isRunningStep = false
@@ -80,6 +74,9 @@ open class GpuUploadScheduler {
      * non-pick frame, on the GL thread, before drawing.
      */
     open fun processUploads(dc: DrawContext, requests: List<GpuUpload>) {
+        val limits = dc.uploadLimits
+        budgetNanos = (if (ewmaOtherWorkNanos < 0) INITIAL_BUDGET_NANOS else limits.targetFrameNanos - ewmaOtherWorkNanos)
+            .coerceIn(limits.minBudgetNanos, limits.maxBudgetNanos)
         hasProcessedThisFrame = true
         spentThisFrame = immediateThisFrame
         stepNanosThisFrame = 0L
@@ -94,7 +91,7 @@ open class GpuUploadScheduler {
             if (!upload.isUploadComplete && queuedSet.add(upload)) queued.add(upload)
         }
 
-        if (!isBudgeted) {
+        if (!limits.isBudgeted) {
             runUnbudgeted(dc)
         } else {
             val passedOver = overdue
@@ -118,14 +115,13 @@ open class GpuUploadScheduler {
     }
 
     /**
-     * Sizes the next frame's budget from this frame's measured GL work. Call once per
-     * non-pick frame, after drawing.
+     * Measures this frame's non-upload GL work, from which the next frames' budgets are sized.
+     * Call once per non-pick frame, after drawing.
      */
     open fun endFrame(frameWorkNanos: Long) {
         val otherWork = max(0L, frameWorkNanos - stepNanosThisFrame - immediateThisFrame)
         ewmaOtherWorkNanos = if (ewmaOtherWorkNanos < 0) otherWork
         else (otherWork * EWMA_ALPHA + ewmaOtherWorkNanos * (1.0 - EWMA_ALPHA)).toLong()
-        budgetNanos = (targetFrameNanos - ewmaOtherWorkNanos).coerceIn(minBudgetNanos, maxBudgetNanos)
         immediateThisFrame = 0L
         hasProcessedThisFrame = false
     }
@@ -204,5 +200,7 @@ open class GpuUploadScheduler {
 
     protected companion object {
         const val EWMA_ALPHA = 0.25
+        /** The budget before any frame's GL work has been measured, within the limits. */
+        const val INITIAL_BUDGET_NANOS = 4_000_000L
     }
 }

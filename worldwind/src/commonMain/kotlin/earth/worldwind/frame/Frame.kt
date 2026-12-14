@@ -2,6 +2,7 @@ package earth.worldwind.frame
 
 import earth.worldwind.PickedObjectList
 import earth.worldwind.draw.DrawableQueue
+import earth.worldwind.draw.GpuUploadLimits
 import earth.worldwind.draw.GroundOverlaySurface
 import earth.worldwind.draw.UploadQueue
 import earth.worldwind.geom.Line
@@ -52,6 +53,8 @@ open class Frame {
     val uploadQueue = UploadQueue()
     /** Uploads the render phase asked to run ahead of drawing; see [earth.worldwind.draw.GpuUploadScheduler]. */
     val gpuUploads = ArrayList<GpuUpload>()
+    /** Limits on the GPU upload budget for this frame's drawing. */
+    var uploadLimits = GpuUploadLimits()
     val drawableQueue = DrawableQueue()
     val drawableTerrain = DrawableQueue()
     var pickedObjects: PickedObjectList? = null
