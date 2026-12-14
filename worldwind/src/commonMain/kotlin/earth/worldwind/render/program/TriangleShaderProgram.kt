@@ -449,6 +449,8 @@ open class TriangleShaderProgram(
         }
     }
 
+    override fun createOitVariant() = TriangleShaderProgram(shadowsEnabled)
+
     companion object {
         /**
          * Resolves the [TriangleShaderProgram] variant for [rc] - the shadow-aware variant

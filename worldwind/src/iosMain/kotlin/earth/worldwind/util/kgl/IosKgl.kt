@@ -37,6 +37,7 @@ import platform.gles3.glBindFramebuffer
 import platform.gles3.glBindRenderbuffer
 import platform.gles3.glBindTexture
 import platform.gles3.glBlendFunc
+import platform.gles3.glBlendFuncSeparate
 import platform.gles3.glBlitFramebuffer
 import platform.gles3.glBufferData
 import platform.gles3.glBufferSubData
@@ -139,6 +140,11 @@ class IosKgl : Kgl {
     override val glslVersion3: String = "#version 300 es\n"
     override val supportsMultisampleFBO: Boolean = true
     override val supportsSizedTextureFormats: Boolean = true
+    // The context is GLES 3.0, where RGBA16F colour targets need one of the extensions. Read per context setup.
+    override val supportsHalfFloatColorBuffer: Boolean get() {
+        val exts = glGetString(GL_EXTENSIONS.toUInt())?.reinterpret<ByteVar>()?.toKString().orEmpty()
+        return "GL_EXT_color_buffer_half_float" in exts || "GL_EXT_color_buffer_float" in exts
+    }
 
     // Every real-iOS GPU back to A7 advertises OES_texture_float_linear; probed lazily in
     // case a future runtime drops it. See [Kgl.supportsFloatTextureLinear].
@@ -419,6 +425,10 @@ class IosKgl : Kgl {
     override fun stencilMask(mask: Int) { glStencilMask(mask.toUInt()) }
     override fun clearStencil(s: Int) { glClearStencil(s) }
     override fun blendFunc(sFactor: Int, dFactor: Int) { glBlendFunc(sFactor.toUInt(), dFactor.toUInt()) }
+
+    override fun blendFuncSeparate(srcRgb: Int, dstRgb: Int, srcAlpha: Int, dstAlpha: Int) {
+        glBlendFuncSeparate(srcRgb.toUInt(), dstRgb.toUInt(), srcAlpha.toUInt(), dstAlpha.toUInt())
+    }
     override fun viewport(x: Int, y: Int, width: Int, height: Int) { glViewport(x, y, width, height) }
     override fun scissor(x: Int, y: Int, width: Int, height: Int) { glScissor(x, y, width, height) }
     override fun clearColor(r: Float, g: Float, b: Float, a: Float) { glClearColor(r, g, b, a) }

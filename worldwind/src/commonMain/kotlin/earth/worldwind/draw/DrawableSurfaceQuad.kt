@@ -40,6 +40,7 @@ open class DrawableSurfaceQuad protected constructor() : Drawable {
     }
 
     override fun recycle() {
+        filteredShapes.clear() // scratch list of the tile pass: drop its references to the frame's drawables
         drawState.reset()
         pool?.release(this)
         pool = null

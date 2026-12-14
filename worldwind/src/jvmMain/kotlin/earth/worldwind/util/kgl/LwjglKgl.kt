@@ -201,6 +201,9 @@ class LwjglKgl : Kgl {
 
     override fun blendFunc(sFactor: Int, dFactor: Int) = GL33.glBlendFunc(sFactor, dFactor)
 
+    override fun blendFuncSeparate(srcRgb: Int, dstRgb: Int, srcAlpha: Int, dstAlpha: Int) =
+        GL33.glBlendFuncSeparate(srcRgb, dstRgb, srcAlpha, dstAlpha)
+
     override fun colorMask(r: Boolean, g: Boolean, b: Boolean, a: Boolean) = GL33.glColorMask(r, g, b, a)
 
     override fun viewport(x: Int, y: Int, width: Int, height: Int) = GL33.glViewport(x, y, width, height)
@@ -267,6 +270,7 @@ class LwjglKgl : Kgl {
 
     override val supportsMultisampleFBO get() = true
     override val supportsSizedTextureFormats get() = true
+    override val supportsHalfFloatColorBuffer get() = true
     override fun createRenderbuffer() = KglRenderbuffer(GL33.glGenRenderbuffers())
     override fun deleteRenderbuffer(renderbuffer: KglRenderbuffer) = GL33.glDeleteRenderbuffers(renderbuffer.id)
     override fun bindRenderbuffer(target: Int, renderbuffer: KglRenderbuffer) =

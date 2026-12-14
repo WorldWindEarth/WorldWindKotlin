@@ -168,6 +168,11 @@ class WorldWindow @OverrideInit constructor(frame: CValue<CGRect>) : UIView(fram
         EAGLContext.setCurrentContext(ctx)
         eaglContext = ctx
 
+        // Frames are rendered and drawn on the main thread: capabilities apply at once.
+        engine.capabilitiesListener = { capabilities ->
+            engine.applyCapabilities(capabilities)
+            requestRedraw()
+        }
         engine.setupDrawContext()
 
         val link = CADisplayLink.displayLinkWithTarget(
@@ -329,6 +334,8 @@ class WorldWindow @OverrideInit constructor(frame: CValue<CGRect>) : UIView(fram
         controller.release()
         navigatorEvents.reset()
         engine.reset()
+        // Layers may outlive this view: let their batch indexes of it go (frames render on this thread too).
+        engine.releaseBatches()
         clearFrameQueue()
         displayLink?.invalidate()
         displayLink = null

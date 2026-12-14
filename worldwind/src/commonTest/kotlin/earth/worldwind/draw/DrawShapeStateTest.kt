@@ -5,7 +5,6 @@ import earth.worldwind.util.kgl.GL_TRIANGLES
 import earth.worldwind.util.kgl.GL_UNSIGNED_INT
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertSame
 
 class DrawShapeStateTest {
@@ -41,11 +40,11 @@ class DrawShapeStateTest {
     }
 
     @Test
-    fun aStateDrawsAtMostMaxDrawElements() {
+    fun aStateGrowsPastMaxDrawElementsForBatchDrawables() {
         val state = DrawShapeState()
-        repeat(DrawShapeState.MAX_DRAW_ELEMENTS) { state.drawElements(GL_TRIANGLES, 3, GL_UNSIGNED_INT, 0) }
+        repeat(DrawShapeState.MAX_DRAW_ELEMENTS + 1) { state.drawElements(GL_TRIANGLES, 3, GL_UNSIGNED_INT, 0) }
 
-        assertFailsWith<IndexOutOfBoundsException> { state.drawElements(GL_TRIANGLES, 3, GL_UNSIGNED_INT, 0) }
+        assertEquals(DrawShapeState.MAX_DRAW_ELEMENTS + 1, state.prims.size)
     }
 
     @Test

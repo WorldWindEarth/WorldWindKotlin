@@ -47,6 +47,10 @@ open class Frame {
     val groundOverlaySurfaces = mutableListOf<GroundOverlaySurface>()
     /** Draping program, allocated only on frames that have overlay surfaces. */
     var surfaceOverlayProgram: SurfaceOverlayProgram? = null
+    /** Composite program of the order-independent transparency pass; non-null only when the frame has one. */
+    internal var oitProgram: earth.worldwind.render.program.OitCompositeProgram? = null
+    /** View distance that scales the OIT weight. */
+    internal var oitReferenceDistance = 0.0
 //    val infiniteProjection = Matrix4()
     val uploadQueue = UploadQueue()
     val drawableQueue = DrawableQueue()
@@ -79,6 +83,8 @@ open class Frame {
         groundCoverageRegions.clear()
         groundOverlaySurfaces.clear()
         surfaceOverlayProgram = null
+        oitProgram = null
+        oitReferenceDistance = 0.0
 //        infiniteProjection.setToIdentity()
         uploadQueue.clearUploads()
         drawableQueue.clearDrawables()
