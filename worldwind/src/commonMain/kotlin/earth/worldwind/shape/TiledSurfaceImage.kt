@@ -57,8 +57,14 @@ open class TiledSurfaceImage(tileFactory: TileFactory, levelSet: LevelSet): Abst
      */
     protected var tileCache = LruMemoryCache<String, Array<Tile>>(1200)
     protected var activeProgram: SurfaceTextureProgram? = null
+    /** Closest ancestor whose texture is on the GPU: the fallback drawn while a tile's own texture is missing or
+     *  waiting for its budgeted upload. */
     protected var ancestorTile: ImageTile? = null
     protected var ancestorTexture: Texture? = null
+    /** Closest ancestor, nearer than [ancestorTile], whose texture is retrieved but not yet on the GPU. It is
+     *  uploaded only when a tile in view actually falls back to it. */
+    protected var unloadedAncestorTile: ImageTile? = null
+    protected var unloadedAncestorTexture: Texture? = null
     protected val ancestorTexCoordMatrix = Matrix3()
     protected val topLevelTiles = mutableListOf<Tile>()
     protected var lastGlobeState: Globe.State? = null
@@ -91,6 +97,8 @@ open class TiledSurfaceImage(tileFactory: TileFactory, levelSet: LevelSet): Abst
         activeProgram = null // clear the active program to avoid leaking render resources
         ancestorTile = null // clear the ancestor tile and texture
         ancestorTexture = null
+        unloadedAncestorTile = null
+        unloadedAncestorTexture = null
     }
 
     protected open suspend fun processAndSubdivideTile(
@@ -142,59 +150,74 @@ open class TiledSurfaceImage(tileFactory: TileFactory, levelSet: LevelSet): Abst
         }
         val currentAncestorTile = ancestorTile
         val currentAncestorTexture = ancestorTexture
+        val currentUnloadedAncestorTile = unloadedAncestorTile
+        val currentUnloadedAncestorTexture = unloadedAncestorTexture
         getTexture(rc, tile, retrieveTopLevelTiles && retrieveCurrentLevel)?.let { tileTexture ->
-            // tile has a texture; use it as a fallback tile for descendants once it is on the GPU, since drawing it
-            // before then would upload it inside the draw pass, outside the upload budget
+            // tile has a texture; use it as a fallback tile for descendants. One not on the GPU yet is not uploaded
+            // here: only a descendant that actually falls back to it requests that (see addTile).
             if (tileTexture.isTextureCreated) {
                 ancestorTile = tile
                 ancestorTexture = tileTexture
-            } else {
-                rc.requestGpuUpload(tileTexture)
+                unloadedAncestorTile = null // this one is closer than any unloaded ancestor above it
+                unloadedAncestorTexture = null
+            } else if (!tileTexture.isUploadFailed) {
+                unloadedAncestorTile = tile
+                unloadedAncestorTexture = tileTexture
             }
         }
         // each tile has a cached size of 1, recursively process the tile's children
         val children = tile.subdivideToCache(tileFactory, tileCache, 4)
         for (i in children.indices) addTileOrDescendants(rc, children[i] as ImageTile)
-        ancestorTile = currentAncestorTile // restore the last fallback tile, even if it was null
+        ancestorTile = currentAncestorTile // restore the last fallback tiles, even if they were null
         ancestorTexture = currentAncestorTexture
+        unloadedAncestorTile = currentUnloadedAncestorTile
+        unloadedAncestorTexture = currentUnloadedAncestorTexture
     }
 
     protected open fun addTile(rc: RenderContext, tile: ImageTile) {
-        var texture = getTexture(rc, tile)
-        val ancestorTile = ancestorTile
-        val ancestorTexture = ancestorTexture
-        val imageSource = tile.imageSource
-        val absentResourceList = rc.renderResourceCache.absentResourceList
+        val texture = getTexture(rc, tile)
         val opacity = if (rc.isPickMode) 1f else rc.currentLayer.opacity
-        val canUseAncestor = ancestorTile != null && ancestorTexture != null && (
-            // Use ancestor tile if it is allowed or previous level tile is still loading
-            useAncestorTileTexture || tile.level.levelNumber - ancestorTile.level.levelNumber <= 1
-                    && imageSource != null && !absentResourceList.isResourceAbsent(imageSource.hashCode())
+        when {
+            // the tile's own texture is on the GPU
+            texture != null && texture.isTextureCreated -> drawTexture(rc, tile, texture, texture.coordTransform, opacity)
+            // an uploaded ancestor stands in while the tile's own texture (or a closer ancestor's) uploads through the
+            // time-budgeted scheduler; pick frames use the ancestor without uploading
+            canUseAncestor(rc, tile, ancestorTile) -> {
+                if (texture != null) rc.requestGpuUpload(texture)
+                else unloadedAncestorTexture?.let { if (canUseAncestor(rc, tile, unloadedAncestorTile)) rc.requestGpuUpload(it) }
+                drawAncestor(rc, tile, ancestorTile!!, ancestorTexture!!, opacity)
+            }
+            // nothing uploaded to show: drawing the tile's own texture at once (charged to the budget) beats a hole
+            texture != null -> drawTexture(rc, tile, texture, texture.coordTransform, opacity)
+            // nor its own texture: the closest retrieved ancestor, uploaded at once, as before the scheduler
+            canUseAncestor(rc, tile, unloadedAncestorTile) ->
+                drawAncestor(rc, tile, unloadedAncestorTile!!, unloadedAncestorTexture!!, opacity)
+        }
+    }
+
+    /** Whether [ancestor] may stand in for [tile]: always if allowed, otherwise only for the next level while the
+     *  tile's own image is still loading. */
+    protected open fun canUseAncestor(rc: RenderContext, tile: ImageTile, ancestor: ImageTile?): Boolean {
+        if (ancestor == null) return false
+        if (useAncestorTileTexture) return true
+        val imageSource = tile.imageSource ?: return false
+        return tile.level.levelNumber - ancestor.level.levelNumber <= 1 &&
+                !rc.renderResourceCache.absentResourceList.isResourceAbsent(imageSource.hashCode())
+    }
+
+    protected open fun drawAncestor(rc: RenderContext, tile: ImageTile, ancestor: ImageTile, texture: Texture, opacity: Float) {
+        // use the ancestor tile's texture, transformed to fill the tile sector
+        ancestorTexCoordMatrix.copy(texture.coordTransform)
+        ancestorTexCoordMatrix.multiplyByTileTransform(tile.sector, ancestor.sector)
+        drawTexture(rc, tile, texture, ancestorTexCoordMatrix, opacity)
+    }
+
+    protected open fun drawTexture(rc: RenderContext, tile: ImageTile, texture: Texture, texCoordMatrix: Matrix3, opacity: Float) {
+        val pool = rc.getDrawablePool(DrawableSurfaceTexture.KEY)
+        val drawable = DrawableSurfaceTexture.obtain(pool).set(
+            activeProgram, tile.sector, opacity, texture, texCoordMatrix, rc.globe.offset
         )
-        // A texture not yet on the GPU uploads through the time-budgeted scheduler while the ancestor stands in
-        // (pick frames use the ancestor without uploading). With no ancestor to show, drawing it at once (charged
-        // to the budget) beats showing nothing.
-        if (texture != null && !texture.isTextureCreated && canUseAncestor) {
-            rc.requestGpuUpload(texture)
-            texture = null
-        }
-        if (texture != null) {
-            // use the tile's own texture
-            val pool = rc.getDrawablePool(DrawableSurfaceTexture.KEY)
-            val drawable = DrawableSurfaceTexture.obtain(pool).set(
-                activeProgram, tile.sector, opacity, texture, texture.coordTransform, rc.globe.offset
-            )
-            rc.offerSurfaceDrawable(drawable, zOrder)
-        } else if (canUseAncestor && ancestorTile != null && ancestorTexture != null) {
-            // use the ancestor tile's texture, transformed to fill the tile sector
-            ancestorTexCoordMatrix.copy(ancestorTexture.coordTransform)
-            ancestorTexCoordMatrix.multiplyByTileTransform(tile.sector, ancestorTile.sector)
-            val pool = rc.getDrawablePool(DrawableSurfaceTexture.KEY)
-            val drawable = DrawableSurfaceTexture.obtain(pool).set(
-                activeProgram, tile.sector, opacity, ancestorTexture, ancestorTexCoordMatrix, rc.globe.offset
-            )
-            rc.offerSurfaceDrawable(drawable, zOrder)
-        }
+        rc.offerSurfaceDrawable(drawable, zOrder)
     }
 
     protected open fun getTexture(rc: RenderContext, tile: ImageTile, retrieve: Boolean = true): Texture? {
