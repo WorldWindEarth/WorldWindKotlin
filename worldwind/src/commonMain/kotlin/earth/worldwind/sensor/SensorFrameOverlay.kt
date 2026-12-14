@@ -136,7 +136,9 @@ open class SensorFrameOverlay : AbstractRenderable("Sensor frames") {
         /**
          * Darker over light ground and lighter over dark ground, chosen per pixel from the
          * luminance of what the map drew under it, at [Frame.hatchColor]'s opacity. Where the
-         * framebuffer cannot be read back (a multisampled one) it is drawn [TWO_TONE].
+         * framebuffer cannot be read back (a multisampled one) it is drawn [TWO_TONE]. Each such
+         * frame copies the screen under its rectangle before it draws, the whole viewport when it
+         * has none: many of them on screen at once cost as many copies a frame.
          */
         AUTO,
         /** A light line with a thin dark edge on either side, which reads on any ground. */
@@ -334,7 +336,7 @@ open class SensorFrameOverlay : AbstractRenderable("Sensor frames") {
             val outline = frame.outlineColor.alpha > 0f
             val interior = isPickInterior && (
                 frame.fillColor.alpha > 0f || frame.occludedColor.alpha > 0f || frame.media != null ||
-                    frame.hatchColor.alpha > 0f && (frame.hatch != null || frame.isHatchFromDepth)
+                    frame.hatchColor.alpha > 0f && (if (frame.isHatchFromDepth) frame.isOccluded else frame.hatch != null)
                 )
             if (!outline && !interior) continue
             val k = addFrame(rc, d, frame)
