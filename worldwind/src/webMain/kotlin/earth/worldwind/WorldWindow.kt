@@ -348,6 +348,10 @@ open class WorldWindow(
         // Enable WebGL support for gl.UNSIGNED_INT types to WebGLRenderingContext.drawElements()
         gl.getExtension("OES_element_index_uint")
 
+        // Enable rendering to float textures on WebGL2, for the atmosphere's precomputed scattering tables
+        gl.getExtension("EXT_color_buffer_float")
+        gl.getExtension("EXT_color_buffer_half_float")
+
         // Enable WebGL anisotropic texture filter
         gl.getExtension("EXT_texture_filter_anisotropic")
         gl.getExtension("WEBKIT_EXT_texture_filter_anisotropic")

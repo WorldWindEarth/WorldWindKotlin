@@ -299,6 +299,11 @@ class MainActivity: AppCompatActivity(), NavigationView.OnNavigationItemSelected
                 "file:///android_asset/terrain_profile_tutorial.html",
                 R.string.title_terrain_profile
             )
+            R.id.nav_precomputed_atmosphere_activity -> loadTutorial(
+                PrecomputedAtmosphereFragment::class.java,
+                "file:///android_asset/precomputed_atmosphere_tutorial.html",
+                R.string.title_precomputed_atmosphere
+            )
             R.id.nav_paths_activity -> loadTutorial(
                 PathsFragment::class.java,
                 "file:///android_asset/paths_tutorial.html",

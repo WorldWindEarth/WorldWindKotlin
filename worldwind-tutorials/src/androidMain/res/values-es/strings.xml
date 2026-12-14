@@ -48,6 +48,7 @@
     <string name="title_elevation_heatmap">Mapa de calor de elevación</string>
     <string name="title_analytic_surface">Superficies analíticas</string>
     <string name="title_terrain_profile">Perfil del terreno</string>
+    <string name="title_precomputed_atmosphere">Atmósfera precalculada</string>
     <string name="title_collada">Modelo COLLADA</string>
     <string name="title_gltf">Modelo GLTF</string>
     <string name="title_osm_buildings">Edificios de OSM</string>

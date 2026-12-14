@@ -281,6 +281,7 @@ fun main() {
                 "Elevation Heatmap" to ElevationHeatmapTutorial(engine),
                 "Analytic Surfaces" to AnalyticSurfaceTutorial(engine),
                 "Terrain Profile" to TerrainProfileTutorial(engine),
+                "Precomputed Atmosphere" to PrecomputedAtmosphereTutorial(engine),
                 // 3D models & formats
                 "COLLADA" to colladaTutorial,
                 "GLTF" to gltfTutorial,
