@@ -239,17 +239,20 @@ class OsmBuildingsTile(
         // Each [DrawShapeState.drawElements] call captures [drawState.color] at call time, so we
         // set the colour then draw, and the prim records that colour.
         var anyOpaque = false
+        var allOpaque = true
         for (i in from until to) {
             val range = ranges[i]
             unpackColorInto(range.colorPacked, drawState.color)
-            if (drawState.color.alpha * drawState.opacity >= 1f) anyOpaque = true
+            if (drawState.color.alpha * drawState.opacity >= 1f) anyOpaque = true else allOpaque = false
             drawState.drawElements(
                 GL_TRIANGLES, range.count, GL_UNSIGNED_INT, range.offset * Int.SIZE_BYTES,
             )
         }
         drawState.enableDepthWrite = anyOpaque
 
-        rc.offerShapeDrawable(drawable, cameraDistanceSq)
+        // Before the sky and the clouds, as opaque polygons are. Without a depth test they leave no depth to keep these off
+        if (allOpaque && drawState.enableDepthTest) rc.offerSurfaceDrawable(drawable, 0.0)
+        else rc.offerShapeDrawable(drawable, cameraDistanceSq)
     }
 
     private fun emitPickDrawable(

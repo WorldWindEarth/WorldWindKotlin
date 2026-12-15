@@ -30,8 +30,8 @@ import kotlin.time.TimeSource
  *
  * Add it after the atmosphere layer, and turn on that layer's `isPrecomputedScattering` so the sky matches. The
  * clouds need 3D textures and rendering to half-float textures, as the tables do; without them, on a 2D globe and
- * until the tables are computed, nothing is drawn. Terrain hides the clouds behind it; shapes are drawn over the
- * clouds, also those behind them.
+ * until the tables are computed, nothing is drawn. Terrain, 3D Tiles, opaque polygons and opaque OSM buildings
+ * hide the clouds behind them and are hidden by those in front; other shapes are drawn over all clouds.
  *
  * Only the globe's own terrain ends a cloud: one behind the mesh of a 3D Tiles layer can show in front of it. Layers
  * of different [quality] in one window make each other's render targets anew in every frame: give them the same.
