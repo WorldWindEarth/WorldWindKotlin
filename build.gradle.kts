@@ -5,7 +5,7 @@ plugins {
     kotlin("plugin.compose") version kotlinVersion apply false
     id("com.android.application") apply false
     id("org.jetbrains.compose") version "1.13.0" apply false
-    id("org.jetbrains.dokka") version "2.3.0" apply false
+    id("org.jetbrains.dokka") version "2.3.1" apply false
     id("io.github.gradle-nexus.publish-plugin") version "2.0.0"
 }
 
