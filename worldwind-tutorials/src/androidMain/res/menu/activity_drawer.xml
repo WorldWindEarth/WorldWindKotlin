@@ -190,6 +190,10 @@
             android:id="@+id/nav_precomputed_atmosphere_activity"
             android:icon="@drawable/ic_tut_globe"
             android:title="@string/title_precomputed_atmosphere"/>
+        <item
+            android:id="@+id/nav_volumetric_clouds_activity"
+            android:icon="@drawable/ic_tut_globe"
+            android:title="@string/title_volumetric_clouds"/>
 
         <!-- 3D models & formats -->
         <item

@@ -62,10 +62,9 @@ fun DrawContext.applyShadowReceiverUniforms(program: ShadowReceiverProgram, appl
         // The program's uniforms were touched (applyShadow=0) - it must re-upload on its
         // next enabled draw even within the same frame stamp.
         program.shadowUploadStamp = -1L
-        // The shared texture binds are only disturbed by pick / no-state frames; a plain
-        // per-shape opt-out leaves units 1..4 intact - resetting here would force every
-        // following receiver to re-bind all cascades.
-        if (isPickMode || state == null || !state.isReady) {
+        // A plain per-shape opt-out leaves the cascades on units 1..4 - resetting here would force
+        // every following receiver to re-bind them all. With -1 other textures may be there.
+        if (isPickMode || state == null || !state.isReady || lastShadowTextureBindStamp == -1L) {
             // WebGL2 validates sampler type vs texture format at draw time even when the
             // shader never samples - sampler2DShadow units must hold a compare-mode depth
             // texture, so park them on the 1x1 null map until real cascades bind.

@@ -8,7 +8,6 @@ import earth.worldwind.geom.Vec3
 import earth.worldwind.layer.AbstractLayer
 import earth.worldwind.layer.atmosphere.scattering.AtmosphereSpace
 import earth.worldwind.layer.atmosphere.scattering.DrawableScatteringGround
-import earth.worldwind.layer.atmosphere.scattering.DrawableScatteringPrecompute
 import earth.worldwind.layer.atmosphere.scattering.DrawableScatteringSky
 import earth.worldwind.layer.atmosphere.scattering.ScatteringHazeProgram
 import earth.worldwind.layer.atmosphere.scattering.ScatteringLightProgram
@@ -62,7 +61,7 @@ open class AtmosphereLayer: AbstractLayer("Atmosphere") {
         // The world light is resolved by WorldWind before any layer renders; snapshot it for this frame's drawables.
         activeLightDirection.copy(rc.lightDirection)
 
-        val tables = if (isPrecomputedScattering) readyScatteringTables(rc) else null
+        val tables = if (isPrecomputedScattering) ScatteringTables.ready(rc) else null
         if (tables != null) {
             renderScatteringSky(rc, tables)
             renderScatteringGround(rc, tables)
@@ -74,20 +73,6 @@ open class AtmosphereLayer: AbstractLayer("Atmosphere") {
 
         // Render the ground portion of the atmosphere.
         renderGround(rc)
-    }
-
-    /** The scattering tables once computed; while they are not, queues the next share of their computation. */
-    private fun readyScatteringTables(rc: RenderContext): ScatteringTables? {
-        val cache = rc.renderResourceCache
-        val tables = cache[ScatteringTables.KEY] as? ScatteringTables
-            ?: ScatteringTables().also { cache.put(ScatteringTables.KEY, it, ScatteringTables.BYTE_COUNT) }
-        if (tables.state == ScatteringTables.State.PENDING && !rc.isPickMode) {
-            val drawable = DrawableScatteringPrecompute.obtain(rc.getDrawablePool(DrawableScatteringPrecompute.KEY))
-            drawable.tables = tables
-            rc.offerSurfaceDrawable(drawable, Double.NEGATIVE_INFINITY)
-            rc.requestRedraw() // the computation goes on only while frames are drawn
-        }
-        return tables.takeIf { it.state == ScatteringTables.State.READY }
     }
 
     private fun renderScatteringSky(rc: RenderContext, tables: ScatteringTables) {

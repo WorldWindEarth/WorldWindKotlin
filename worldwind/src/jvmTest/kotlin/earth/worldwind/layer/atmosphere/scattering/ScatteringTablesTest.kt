@@ -54,7 +54,7 @@ class ScatteringTablesTest {
         while (tables.state == ScatteringTables.State.PENDING) {
             drawn = 0
             tables.precompute(dc)
-            assertTrue(drawn <= 4 * ScatteringPass.DENSITY_STRIPS, "$drawn steps in a frame")
+            assertTrue(drawn <= 8 * ScatteringPass.DENSITY_STRIPS, "$drawn steps in a frame")
         }
     }
 
@@ -67,11 +67,11 @@ class ScatteringTablesTest {
         every { gl.finish() } answers { time += 5.milliseconds }
 
         timed.precompute(dc)
-        assertEquals(2, drawn, "8 ms of 5 ms steps")
+        assertEquals(5, drawn, "24 ms of 5 ms steps")
 
         every { gl.finish() } answers { time += 50.milliseconds }
         timed.precompute(dc)
-        assertEquals(3, drawn, "a slow step is still drawn")
+        assertEquals(6, drawn, "a slow step is still drawn")
     }
 
     @Test
