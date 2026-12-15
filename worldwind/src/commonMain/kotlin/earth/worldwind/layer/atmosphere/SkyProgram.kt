@@ -9,8 +9,9 @@ class SkyProgram : AbstractAtmosphereProgram() {
             precision highp float;
             #endif
 
-            const int SAMPLE_COUNT = 2;
-            const float SAMPLES = 2.0;
+            /* Fewer lose the blue of the long rays near the horizon, and leave it yellow-green */
+            const int SAMPLE_COUNT = 4;
+            const float SAMPLES = 4.0;
 
             uniform int fragMode;
             uniform mat4 mvpMatrix;
@@ -132,6 +133,8 @@ class SkyProgram : AbstractAtmosphereProgram() {
                 float miePhase = 1.5 * ((1.0 - g2) / (2.0 + g2)) * (1.0 + cos*cos) /
                     pow((1.0 + g) * (1.0 + g) - 2.0*g*onePlusCos, 1.5);
                 vec3 color = primaryColor + secondaryColor * miePhase;
+                /* Under a low sun the horizon is greenish with any number of samples, as a real sky never is */
+                color.g = min(color.g, max(color.r, color.b));
                 gl_FragColor = vec4(color * color.b, color.b);
             }
         """.trimIndent()
