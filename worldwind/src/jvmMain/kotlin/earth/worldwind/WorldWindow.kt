@@ -22,10 +22,13 @@ import kotlinx.coroutines.runBlocking
 import java.awt.BorderLayout
 import java.awt.Component
 import java.awt.Toolkit
+import java.awt.Window
 import java.awt.event.MouseAdapter
 import java.awt.event.MouseEvent
 import java.awt.event.MouseMotionAdapter
 import java.awt.event.MouseWheelEvent
+import java.awt.event.WindowAdapter
+import java.awt.event.WindowEvent
 import java.util.LinkedList
 import javax.swing.JPanel
 import javax.swing.SwingUtilities
@@ -175,6 +178,23 @@ open class WorldWindow @JvmOverloads constructor(
             override fun mouseMoved(e: MouseEvent) = dispatchMouseEvent(e)
         })
         glPanel.addMouseWheelListener(::dispatchWheelEvent)
+    }
+
+    /** On macOS, frames drawn while another window covers this one are never shown, so the last one is drawn again. */
+    private val windowFocusListener = object : WindowAdapter() {
+        override fun windowGainedFocus(e: WindowEvent) = requestRedraw()
+    }
+    private var focusWindow: Window? = null
+
+    override fun addNotify() {
+        super.addNotify()
+        focusWindow = SwingUtilities.getWindowAncestor(this)?.also { it.addWindowFocusListener(windowFocusListener) }
+    }
+
+    override fun removeNotify() {
+        focusWindow?.removeWindowFocusListener(windowFocusListener)
+        focusWindow = null
+        super.removeNotify()
     }
 
     /**
