@@ -3,6 +3,7 @@ package earth.worldwind.layer.clouds
 import earth.worldwind.draw.DrawContext
 import earth.worldwind.draw.Drawable
 import earth.worldwind.geom.Matrix4
+import earth.worldwind.geom.Vec3
 import earth.worldwind.layer.atmosphere.scattering.AtmosphereSpace
 import earth.worldwind.layer.atmosphere.scattering.ScatteringProgram
 import earth.worldwind.layer.atmosphere.scattering.ScatteringTable
@@ -34,6 +35,9 @@ internal class DrawableClouds private constructor() : Drawable {
     var quality = CloudLayer.Quality.MEDIUM
     /** The pixels of the viewport along each axis that share one ray. */
     var downscale = 1
+    /** The turn of the globe against the clouds that the wind has carried away. */
+    val drift = Matrix4()
+    private val eye = Vec3()
     private val mvpMatrix = Matrix4()
     private val inverseMvpMatrix = Matrix4()
     private var pool: Pool<DrawableClouds>? = null
@@ -180,6 +184,7 @@ internal class DrawableClouds private constructor() : Drawable {
         dc.activeTextureUnit(GL_TEXTURE0 + CloudProgram.TERRAIN_UNIT)
         target.terrainDepth.bindTexture(dc)
         view.load(dc, program, space)
+        program.loadDrift(drift, eye.copy(view.cameraPoint).multiplyByMatrix(drift), tables.parameters.bottomRadius)
         program.loadModelviewProjection(mvpMatrix)
         program.loadInverseModelviewProjection(inverseMvpMatrix)
         program.loadShell(bottom, top)

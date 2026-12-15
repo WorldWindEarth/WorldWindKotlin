@@ -18,6 +18,17 @@ class CloudShadersTest {
     }
 
     @Test
+    fun floatConstantsHaveADecimalPoint() {
+        // Kotlin/JS writes a whole Double without one, and GLSL ES takes no int for a float.
+        for (source in sources) assertFalse(Regex("const float \\w+ = -?\\d+;").containsMatchIn(source))
+    }
+
+    @Test
+    fun shadowsAreMarchedFromTheAltitudeOfTheGroundAndNotOfTheEye() {
+        assertTrue("ShellSegment(point, Altitude(place), sunDirection" in CloudShadowProgram.MAIN)
+    }
+
+    @Test
     fun theMarchLooksUpItsNoiseOnlyWithAStatedMipLevel() {
         // In a loop, a GPU has no derivatives to pick a mip level by: what texture() gives there is undefined.
         val march = CloudProgram.fragmentSource(AtmosphereParameters()).substringAfter("float CloudDensity")

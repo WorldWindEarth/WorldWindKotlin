@@ -1,16 +1,26 @@
 package earth.worldwind.layer.clouds
 
+import earth.worldwind.WorldWind
+import earth.worldwind.geom.Angle.Companion.degrees
 import earth.worldwind.geom.Ellipsoid
 import earth.worldwind.geom.Vec3
 import earth.worldwind.layer.AbstractLayer
 import earth.worldwind.layer.atmosphere.scattering.AtmosphereSpace
 import earth.worldwind.layer.atmosphere.scattering.ScatteringTables
 import earth.worldwind.render.RenderContext
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.acos
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 
 /**
  * A layer of volumetric clouds around the globe: cumulus shaped by noise, drawn by marching every view ray through
@@ -67,6 +77,21 @@ open class CloudLayer : AbstractLayer("Clouds") {
     var isCastingShadows = true
     /** Exposure of the clouds' light, the atmosphere layer's `scatteringExposure`. */
     var exposure = 4f
+    /**
+     * Speed of the wind that carries the clouds and their shadows over the globe, meters per second of real time, not of
+     * [earth.worldwind.WorldWind.time]. With any wind the globe is drawn again and again, as often as the motion shows:
+     * all the time with the camera near the clouds, hardly ever from space.
+     */
+    var windSpeed = 0.0
+    /**
+     * The heading the clouds drift to where the camera is, clockwise from north: 90 degrees for a wind from the west.
+     * They drift as one around the whole globe, so far from the camera their heading differs.
+     */
+    var windHeading = 90.0.degrees
+    /** The clock of the wind. */
+    internal var clock: TimeSource = TimeSource.Monotonic
+    /** By the hash of a window's render context, the window drawn last at the end: a context would keep its resources. */
+    private val winds = LinkedHashMap<Int, WindowWind>()
     private var atmosphereSpace: AtmosphereSpace? = null
     private var spaceEllipsoid: Ellipsoid? = null
 
@@ -80,6 +105,11 @@ open class CloudLayer : AbstractLayer("Clouds") {
         val noise = cache[CloudNoise.KEY] as? CloudNoise ?: CloudNoise().also { cache.put(CloudNoise.KEY, it, CloudNoise.BYTE_COUNT) }
         if (noise.isFailed) return
         if (!noise.isReady) rc.requestRedraw() // the texture is drawn only while frames are
+
+        val wind = if (windSpeed.isFinite()) windSpeed else 0.0
+        val window = windowWind(rc)
+        window.drift.blow(clock, wind, windHeading, rc.camera.position, rc.globe.equatorialRadius + bottom)
+        if (wind != 0.0) redrawInWind(rc, window, abs(wind))
 
         val drawable = DrawableClouds.obtain(rc.getDrawablePool(DrawableClouds.KEY))
         drawable.program = rc.getShaderProgram { CloudProgram(tables.parameters) }
@@ -95,6 +125,7 @@ open class CloudLayer : AbstractLayer("Clouds") {
         drawable.view.lightDirection.copy(rc.lightDirection)
         if (rc.time == null) raiseLight(rc, drawable.view.lightDirection)
         drawable.view.exposure = exposure
+        drawable.drift.copy(window.drift.matrix)
         drawable.bottom = (bottom / 1000).toFloat()
         drawable.top = (top / 1000).toFloat()
         drawable.coverage = coverage.coerceIn(0f, 1f)
@@ -123,6 +154,35 @@ open class CloudLayer : AbstractLayer("Clouds") {
         else light.normalize().multiply(cos(lowest)).add(up.multiply(sin(lowest)))
     }
 
+    /** The wind in the window of [rc]. A new window starts with the clouds of the one drawn last. */
+    private fun windowWind(rc: RenderContext): WindowWind {
+        val key = rc.hashCode()
+        val wind = winds.remove(key) ?: WindowWind().also { new -> winds.values.lastOrNull()?.let { new.drift.copy(it.drift) } }
+        winds[key] = wind
+        if (winds.size > MAX_WINDOWS) winds.remove(winds.keys.first())
+        return wind
+    }
+
+    /**
+     * Asks for the next frame when the clouds nearest to the camera have moved by half a pixel. Their shadows may be
+     * nearer, but have no edge sharp enough to show a step that small.
+     */
+    private fun redrawInWind(rc: RenderContext, window: WindowWind, speed: Double) {
+        val altitude = rc.globe.getAbsolutePosition(rc.camera.position, rc.camera.altitudeMode).altitude
+        val distance = maxOf(bottomAltitude - altitude, altitude - topAltitude, 0.0) * rc.globe.verticalExaggeration
+        val wait = (rc.pixelSizeAtDistance(distance) * 0.5 / speed).seconds
+        if (wait < SHORTEST_WAIT) return rc.requestRedraw()
+        // Before the camera moved, the window may have asked for an earlier frame.
+        val pending = window.redrawTime
+        if (window.redraw?.isActive == true && pending != null && -pending.elapsedNow() <= wait) return
+        window.redraw?.cancel()
+        window.redrawTime = clock.markNow() + wait
+        window.redraw = rc.renderResourceCache.mainScope.launch {
+            delay(wait)
+            WorldWind.requestRedraw()
+        }
+    }
+
     private fun atmosphereSpace(rc: RenderContext, tables: ScatteringTables) = rc.globe.ellipsoid.let {
         val space = atmosphereSpace
         if (space != null && spaceEllipsoid == it) space
@@ -132,8 +192,19 @@ open class CloudLayer : AbstractLayer("Clouds") {
         }
     }
 
+    /** What the wind does in one window: its heading is that at the window's camera, and its frames are its own. */
+    private class WindowWind {
+        val drift = CloudDrift()
+        var redraw: Job? = null
+        var redrawTime: TimeMark? = null
+    }
+
     companion object {
+        /** Windows whose clouds are remembered: there is no telling when one is closed. */
+        private const val MAX_WINDOWS = 16
         /** The least height of the light above that horizon, radians: 20 degrees. */
         private const val LOWEST_LIGHT = PI / 9
+        /** Frames closer than this are drawn one after another: timed, they would come unevenly. */
+        private val SHORTEST_WAIT = 30.milliseconds
     }
 }

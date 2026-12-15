@@ -29,9 +29,8 @@ internal class CloudShadowProgram(parameters: AtmosphereParameters) : CloudProgr
             const float MID_GREY = 0.2176; // As in the haze pass of the ground, whose haze is repeated here.
             const vec3 LUMINANCE = vec3(0.2126, 0.7152, 0.0722);
 
-            Weather WeatherBelow(vec3 point, float footprint) {
-                vec3 column = point * ((BOTTOM_RADIUS + shell.x) / length(point));
-                return WeatherAt(column, WideWeather(point), footprint);
+            Weather WeatherBelow(vec3 place, float footprint) {
+                return WeatherAt(Column(place), WideWeather(place), footprint);
             }
 
             // The sum of the densities of the steps through a span towards the sun with this weather at its ends.
@@ -64,10 +63,11 @@ internal class CloudShadowProgram(parameters: AtmosphereParameters) : CloudProgr
                 if (depth >= 1.0) discard;
 
                 float point_distance = DistanceToDepth(ray, depth) * kilometers_per_meter;
-                vec3 point = cameraPoint + direction * point_distance;
+                vec3 place = direction * point_distance;
+                vec3 point = cameraPoint + place;
                 float start = 0.0;
                 float end = 0.0;
-                if (!ShellSegment(point, sunDirection, start, end)) discard;
+                if (!ShellSegment(point, Altitude(place), sunDirection, start, end)) discard;
 
                 // A low sun shines a long way through the shell, which takes more steps and more of the weather.
                 float spans = clamp(ceil((end - start) / WEATHER_SPAN), 1.0, MAX_SPANS);
@@ -79,9 +79,9 @@ internal class CloudShadowProgram(parameters: AtmosphereParameters) : CloudProgr
                 float mean_share = MeanShare(footprint);
                 float optical_depth = 0.0;
                 // The weather varies slowly: looked up for every step, it would take most of the pass.
-                Weather near = WeatherBelow(point + sunDirection * start, footprint);
+                Weather near = WeatherBelow(place + sunDirection * start, footprint);
                 for (float i = 0.0; i < spans && optical_depth * step_length * shape.y < OPAQUE; i++) {
-                    vec3 from = point + sunDirection * (start + i * span);
+                    vec3 from = place + sunDirection * (start + i * span);
                     Weather far = WeatherBelow(from + sunDirection * span, footprint);
                     if (near.cover + far.cover > 0.0) {
                         optical_depth += SpanDensity(from, span, near, far, footprint, mean_share);

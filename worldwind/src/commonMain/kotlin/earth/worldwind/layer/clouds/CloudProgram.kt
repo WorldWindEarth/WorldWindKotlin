@@ -2,6 +2,7 @@ package earth.worldwind.layer.clouds
 
 import earth.worldwind.draw.DrawContext
 import earth.worldwind.geom.Matrix4
+import earth.worldwind.geom.Vec3
 import earth.worldwind.layer.atmosphere.scattering.AtmosphereParameters
 import earth.worldwind.layer.atmosphere.scattering.ScatteringProgram
 import earth.worldwind.util.kgl.KglUniformLocation
@@ -18,14 +19,25 @@ internal open class CloudProgram(parameters: AtmosphereParameters, main: String 
     override var programSources = arrayOf(VERTEX_SOURCE, fragmentSource(parameters, main))
     override val attribBindings = arrayOf("vertexPoint")
     private var inverseMvpMatrixId = KglUniformLocation.NONE
+    private var driftId = KglUniformLocation.NONE
+    private var turnedDriftId = KglUniformLocation.NONE
+    private var noiseAtEyeId = KglUniformLocation.NONE
+    private var eyeAltitudeId = KglUniformLocation.NONE
     private var shellId = KglUniformLocation.NONE
     private var shapeId = KglUniformLocation.NONE
     private var marchId = KglUniformLocation.NONE
     private val matrixArray = FloatArray(16)
+    private val driftArray = FloatArray(9)
+    private val turnedArray = FloatArray(9)
+    private val noiseArray = FloatArray(NoiseScale.entries.size * 3)
 
     override fun initProgram(dc: DrawContext) {
         super.initProgram(dc)
         inverseMvpMatrixId = gl.getUniformLocation(program, "inverseMvpMatrix")
+        driftId = gl.getUniformLocation(program, "drift")
+        turnedDriftId = gl.getUniformLocation(program, "turnedDrift")
+        noiseAtEyeId = gl.getUniformLocation(program, "noiseAtEye")
+        eyeAltitudeId = gl.getUniformLocation(program, "eyeAltitude")
         shellId = gl.getUniformLocation(program, "shell")
         shapeId = gl.getUniformLocation(program, "shape")
         marchId = gl.getUniformLocation(program, "march")
@@ -38,6 +50,23 @@ internal open class CloudProgram(parameters: AtmosphereParameters, main: String 
     fun loadInverseModelviewProjection(matrix: Matrix4) {
         matrix.transposeToArray(matrixArray, 0)
         gl.uniformMatrix4fv(inverseMvpMatrixId, 1, false, matrixArray, 0)
+    }
+
+    /**
+     * The rotation that takes the globe to the noise, and the eye in the noise, in kilometers from the globe's centre,
+     * whose radius is [bottomRadius].
+     */
+    fun loadDrift(rotation: Matrix4, eye: Vec3, bottomRadius: Double) {
+        val m = rotation.m
+        for (column in 0..2) for (row in 0..2) {
+            driftArray[column * 3 + row] = m[row * 4 + column].toFloat()
+            turnedArray[column * 3 + row] = NoiseScale.turn(row, m[column], m[4 + column], m[8 + column]).toFloat()
+        }
+        gl.uniformMatrix3fv(driftId, 1, false, driftArray, 0)
+        gl.uniformMatrix3fv(turnedDriftId, 1, false, turnedArray, 0)
+        for (scale in NoiseScale.entries) scale.lookup(eye, noiseArray, scale.ordinal * 3)
+        gl.uniform3fv(noiseAtEyeId, NoiseScale.entries.size, noiseArray, 0)
+        gl.uniform1f(eyeAltitudeId, (eye.magnitude - bottomRadius).toFloat())
     }
 
     /** The shell's bottom and top altitudes in kilometers. */
@@ -77,23 +106,22 @@ internal open class CloudProgram(parameters: AtmosphereParameters, main: String 
             uniform highp sampler2D terrainTexture;
             uniform mat4 mvpMatrix;
             uniform vec3 atmosphereScale;
+            // From the globe to the noise, which the wind turns around it: for lookups that are not turned and for those
+            // that are. Only lookups, or the rays themselves would change by a rounding in every frame.
+            uniform mat3 drift;
+            uniform mat3 turnedDrift;
+            // A place is kilometers from the eye, not from the globe's centre: a float holds those to half a meter, and
+            // clouds on the horizon would flicker by it as they drift. So the eye's own part of each lookup of the noise
+            // and its altitude come from outside, where they are exact.
+            uniform vec3 noiseAtEye[${NoiseScale.entries.size}];
+            uniform float eyeAltitude;
             uniform vec2 shell;
             uniform vec2 shape;
             uniform vec3 march;
             in vec3 farPoint;
             out vec4 fragColor;
 
-            // Kilometers a noise tile spans: weather systems, single clouds and the detail of their edges.
-            const float SYSTEM_TILE = 6000.0;
-            const float WEATHER_TILE = 1100.0;
-            const float PATCH_TILE = 260.0;
-            const float FIELD_TILE = 70.0;
-            const float CLUMP_TILE = 29.0;
-            const float CLOUD_TILE = 11.0;
-            const float DETAIL_TILE = 3.5;
-            // Turns the samples of one scale against those of the next, so the tiles of the texture do not line up
-            // and no pattern of it repeats in sight.
-            const mat3 TURN = mat3(0.36, 0.48, -0.8, -0.8, 0.6, 0.0, 0.48, 0.64, 0.6);
+            ${NoiseScale.entries.joinToString("\n            ") { "const float ${it.name}_TILE = ${AtmosphereParameters.f(it.tile)}; const int ${it.name} = ${it.ordinal};" }}
             // What CloudDensity gives where the weather allows no cloud at all, for a march to stride over.
             const float CLEAR_SKY = -100.0;
             // A stride through clear sky is this many times the step under a cloud cover.
@@ -155,9 +183,19 @@ internal open class CloudProgram(parameters: AtmosphereParameters, main: String 
                 return newLow + (value - low) / (high - low) * (newHigh - newLow);
             }
 
-            // The height of point in the shell, 0 at its bottom and 1 at its top.
-            float ShellHeight(vec3 point) {
-                return (length(point) - BOTTOM_RADIUS - shell.x) / (shell.y - shell.x);
+            float Altitude(vec3 place) {
+                return eyeAltitude + dot(cameraPoint * 2.0 + place, place) / (length(cameraPoint + place) + length(cameraPoint));
+            }
+
+            // The height of a place in the shell, 0 at its bottom and 1 at its top.
+            float ShellHeight(vec3 place) {
+                return (Altitude(place) - shell.x) / (shell.y - shell.x);
+            }
+
+            // The place at the bottom of the shell straight below or above.
+            vec3 Column(vec3 place) {
+                vec3 point = cameraPoint + place;
+                return place - point * ((Altitude(place) - shell.x) / length(point));
             }
 
             // How much of a sample of this size is the mean of the clouds in it and not a single cloud, 0..1.
@@ -172,21 +210,23 @@ internal open class CloudProgram(parameters: AtmosphereParameters, main: String 
             }
 
             // Every lookup names its mip level: in a loop a GPU has no derivatives to pick one by.
-            float WideWeather(vec3 point) {
-                return textureLod(noiseTexture, point / SYSTEM_TILE + vec3(0.71), 0.0).r * 0.25 +
-                    textureLod(noiseTexture, TURN * point / WEATHER_TILE, 0.0).r * 0.25;
+            float WideWeather(vec3 place) {
+                return textureLod(noiseTexture, noiseAtEye[SYSTEM] + drift * place / SYSTEM_TILE, 0.0).r * 0.25 +
+                    textureLod(noiseTexture, noiseAtEye[WEATHER] + turnedDrift * place / WEATHER_TILE, 0.0).r * 0.25;
             }
 
             // At half coverage, half of the noise is above the threshold.
-            Weather WeatherAt(vec3 point, float wide_weather, float footprint) {
+            Weather WeatherAt(vec3 place, float wide_weather, float footprint) {
                 float patch_lod = max(log2(footprint * NOISE_TEXELS / PATCH_TILE), 0.0);
-                vec4 field = textureLod(noiseTexture, TURN * point / FIELD_TILE + vec3(0.13), Lod(footprint, FIELD_TILE));
+                vec4 field = textureLod(
+                    noiseTexture, noiseAtEye[FIELD] + turnedDrift * place / FIELD_TILE, Lod(footprint, FIELD_TILE));
                 float noise = wide_weather + field.r * 0.25 +
-                    textureLod(noiseTexture, point / PATCH_TILE + vec3(0.37), patch_lod).r * 0.25;
+                    textureLod(noiseTexture, noiseAtEye[PATCH] + drift * place / PATCH_TILE, patch_lod).r * 0.25;
                 float threshold = 0.5 + (0.5 - shape.x) * 0.6;
                 Weather weather = Weather(smoothstep(threshold - 0.08, threshold + 0.16, noise), 0.5, 0.5, vec3(0.0));
                 if (weather.cover <= 0.0 || footprint >= MEAN_AT) return weather;
-                vec4 clump = textureLod(noiseTexture, TURN * point / CLUMP_TILE + vec3(0.53), Lod(footprint, CLUMP_TILE));
+                vec4 clump = textureLod(
+                    noiseTexture, noiseAtEye[CLUMP] + turnedDrift * place / CLUMP_TILE, Lod(footprint, CLUMP_TILE));
                 weather.clump = clump.r;
                 weather.size = smoothstep(0.3, 0.7, field.g * 0.6 + clump.r * 0.4);
                 weather.warp = (vec3(clump.g, field.b, field.g) - 0.5) * 2.0 * WARP;
@@ -200,8 +240,9 @@ internal open class CloudProgram(parameters: AtmosphereParameters, main: String 
 
             // The density of a single cloud before its edges are eroded, up to 1; below 0 outside of it: the less,
             // the farther it is, at most about a kilometer for each 1.
-            float CloudShape(vec3 point, Weather weather, float height, float footprint) {
-                vec4 noise = textureLod(noiseTexture, (point + weather.warp) / CLOUD_TILE, Lod(footprint, CLOUD_TILE));
+            float CloudShape(vec3 place, Weather weather, float height, float footprint) {
+                vec4 noise = textureLod(
+                    noiseTexture, noiseAtEye[CLOUD] + (drift * place + weather.warp) / CLOUD_TILE, Lod(footprint, CLOUD_TILE));
                 // Cells of 2.7 km make the big clouds, of half and a quarter of it the small ones.
                 float billows = noise.r * 0.3 +
                     mix(noise.b * 0.45 + noise.a * 0.25, noise.g * 0.5 + noise.b * 0.2, weather.size);
@@ -218,25 +259,24 @@ internal open class CloudProgram(parameters: AtmosphereParameters, main: String 
                 return density < 0.0 ? density * mix(0.3, 1.0, weather.size) : density;
             }
 
-            // The density of the clouds at point, 0..1, or below 0 outside them, as CloudShape has it, and CLEAR_SKY
-            // where there are none. footprint is the size of what the sample stands for; weather is that at point.
-            float CloudDensity(vec3 point, float wide_weather, float footprint, out Weather weather) {
+            // The density of the clouds at a place, 0..1, or below 0 outside them, as CloudShape has it, and CLEAR_SKY
+            // where there are none. footprint is the size of what the sample stands for; weather is that there.
+            float CloudDensity(vec3 place, float wide_weather, float footprint, out Weather weather) {
                 weather = Weather(0.0, 0.0, 0.0, vec3(0.0));
-                float height = ShellHeight(point);
+                float height = ShellHeight(place);
                 if (height <= LOWEST_CLOUD || height >= HIGHEST_CLOUD) return CLEAR_SKY;
                 // The same all the way up, so clouds stand upright.
-                vec3 column = point * ((BOTTOM_RADIUS + shell.x) / length(point));
-                weather = WeatherAt(column, wide_weather, footprint);
+                weather = WeatherAt(Column(place), wide_weather, footprint);
                 if (weather.cover <= 0.0) return CLEAR_SKY;
 
                 float mean_share = MeanShare(footprint);
                 float mean = mean_share * MeanDensity(weather.cover, height);
                 if (mean_share >= 1.0) return mean;
-                float density = CloudShape(point, weather, height, footprint);
+                float density = CloudShape(place, weather, height, footprint);
                 if (density <= 0.0) return mean > 0.0 ? mean : density;
 
                 float detail_lod = log2(max(footprint * NOISE_TEXELS / DETAIL_TILE, 1.0));
-                vec3 detail = textureLod(noiseTexture, TURN * point / DETAIL_TILE, detail_lod).gba;
+                vec3 detail = textureLod(noiseTexture, noiseAtEye[DETAIL] + turnedDrift * place / DETAIL_TILE, detail_lod).gba;
                 float erosion = detail.r * 0.625 + detail.g * 0.25 + detail.b * 0.125;
                 // Wisps at the base, billows at the top.
                 erosion = mix(erosion, 1.0 - erosion, clamp(height * 4.0, 0.0, 1.0));
@@ -247,10 +287,10 @@ internal open class CloudProgram(parameters: AtmosphereParameters, main: String 
                 return (1.0 - g * g) / (4.0 * PI * pow(1.0 + g * g - 2.0 * g * nu, 1.5));
             }
 
-            // The optical depth of the clouds from point towards the sun, in steps that grow with the distance.
-            // footprint is the size of what the point stands for: the steps are no finer than it. The weather is that at
-            // point all the way, a few kilometers: looking it up for every step takes most of a frame.
-            float OpticalDepthToSun(vec3 point, Weather weather, float footprint) {
+            // The optical depth of the clouds from a place towards the sun, in steps that grow with the distance.
+            // footprint is the size of what the place stands for: the steps are no finer than it. The weather is that
+            // there all the way, a few kilometers: looking it up for every step takes most of a frame.
+            float OpticalDepthToSun(vec3 place, Weather weather, float footprint) {
                 float mean_share = MeanShare(footprint);
                 float depth = 0.0;
                 float step_length = max(0.08, min(footprint, MEAN_FROM) * 0.5);
@@ -259,7 +299,7 @@ internal open class CloudProgram(parameters: AtmosphereParameters, main: String 
                     distance_to_sample += step_length * 0.5;
                     // A long step still reads the noise sharp enough to find clouds in it: blurred to the step, they vanish.
                     float sample_footprint = max(min(step_length, SHADOW_FOOTPRINT), footprint);
-                    vec3 towards_sun = point + sunDirection * distance_to_sample;
+                    vec3 towards_sun = place + sunDirection * distance_to_sample;
                     float height = ShellHeight(towards_sun);
                     if (height >= HIGHEST_CLOUD) break;
                     float density = 0.0;
@@ -291,18 +331,22 @@ internal open class CloudProgram(parameters: AtmosphereParameters, main: String 
                 return scattering;
             }
 
-            // The part of the ray among the clouds that the eye sees first: false when there is none.
-            bool ShellSegment(vec3 camera, vec3 direction, out float start, out float end) {
+            // The part of a ray among the clouds that is nearest to its start, a point at this altitude: false when there is
+            // none.
+            bool ShellSegment(vec3 camera, float altitude, vec3 direction, out float start, out float end) {
                 float bottom = BOTTOM_RADIUS + mix(shell.x, shell.y, LOWEST_CLOUD);
                 float top = BOTTOM_RADIUS + mix(shell.x, shell.y, HIGHEST_CLOUD);
                 float r = length(camera);
                 float b = dot(camera, direction);
-                // Minus the squared distance of the ray from the centre: b * b - r * r loses it in rounding.
+                // Squares of half the ray's way inside of each sphere. Written out, they lose it in rounding, from near by
+                // unless heights stand for radii and from afar unless the ray's distance from the centre does.
+                vec3 spheres = vec3(BOTTOM_RADIUS, bottom, top);
                 vec3 nearest = camera - b * direction;
-                float c = -dot(nearest, nearest);
-                float ground = c + BOTTOM_RADIUS * BOTTOM_RADIUS;
-                float inner = c + bottom * bottom;
-                float outer = c + top * top;
+                vec3 above = vec3(altitude) - vec3(0.0, mix(vec2(shell.x), vec2(shell.y), vec2(LOWEST_CLOUD, HIGHEST_CLOUD)));
+                vec3 inside = abs(b) < 1000.0 ? b * b - above * (r + spheres) : spheres * spheres - dot(nearest, nearest);
+                float ground = inside.x;
+                float inner = inside.y;
+                float outer = inside.z;
                 if (r < bottom) {
                     // Below the clouds: up through the shell, unless the ground is in the way.
                     if (b < 0.0 && ground >= 0.0) return false;
@@ -374,7 +418,7 @@ internal open class CloudProgram(parameters: AtmosphereParameters, main: String 
 
                 float start = 0.0;
                 float end = 0.0;
-                if (!ShellSegment(camera, direction, start, end)) discard;
+                if (!ShellSegment(camera, eyeAltitude, direction, start, end)) discard;
 
                 // The steps do not depend on where the terrain is, or clouds in front of a ridge would change at it.
                 vec2 terrain = TerrainDistance(ray) * kilometers_per_meter;
@@ -415,16 +459,16 @@ internal open class CloudProgram(parameters: AtmosphereParameters, main: String 
                     covered_step = max(covered_step, catch_up);
                     step_length = covered_step;
                     i += in_cloud ? slice_cost : 1.0;
-                    vec3 point = camera + direction * t;
+                    vec3 place = direction * t;
                     // The same detail whatever the step, or a cloud found by a long one is not there for a short.
                     float footprint = max(cloud_step * 0.5, t * pixel_angle);
                     if (t > wide_from + WIDE_WEATHER_SPAN) {
                         wide_from = t;
-                        wide = vec2(WideWeather(point), WideWeather(point + direction * WIDE_WEATHER_SPAN));
+                        wide = vec2(WideWeather(place), WideWeather(place + direction * WIDE_WEATHER_SPAN));
                     }
                     float wide_weather = mix(wide.x, wide.y, (t - wide_from) / WIDE_WEATHER_SPAN);
                     Weather weather;
-                    float density = CloudDensity(point, wide_weather, footprint, weather);
+                    float density = CloudDensity(place, wide_weather, footprint, weather);
                     if (density <= 0.0) {
                         sampled = t;
                         in_cloud = false;
@@ -446,7 +490,7 @@ internal open class CloudProgram(parameters: AtmosphereParameters, main: String 
                         float inside = 0.2;
                         for (int j = 0; j < SURFACE_STEPS && t > sampled; j++) {
                             float middle = (sampled + t) * 0.5;
-                            vec3 there = camera + direction * middle;
+                            vec3 there = direction * middle;
                             float excess = CloudShape(there, weather, ShellHeight(there), footprint) - SURFACE;
                             if (excess > 0.0) {
                                 t = middle;
@@ -465,9 +509,10 @@ internal open class CloudProgram(parameters: AtmosphereParameters, main: String 
                     sampled = t;
                     if (front < 0.0) front = t;
 
+                    vec3 point = camera + place;
                     float r = length(point);
                     float mu_s = dot(point, sunDirection) / r;
-                    float height = clamp(ShellHeight(point), 0.0, 1.0);
+                    float height = clamp(ShellHeight(place), 0.0, 1.0);
                     vec3 sun_irradiance = SOLAR_IRRADIANCE * GetTransmittanceToSun(transmittanceTexture, r, mu_s);
                     vec3 sky_irradiance = GetIrradiance(irradianceTexture, r, mu_s);
                     // The sky lights a cloud from above and the lit ground from below, both without direction: a
@@ -475,7 +520,7 @@ internal open class CloudProgram(parameters: AtmosphereParameters, main: String 
                     vec3 ground_irradiance = (sun_irradiance * max(mu_s, 0.0) + sky_irradiance) * GROUND_ALBEDO;
                     vec3 ambient = (sky_irradiance * mix(0.25, 1.0, height) + ground_irradiance * (1.0 - height) * 0.6) * (0.7 / PI);
                     // Sky light reaches the inside of a cloud as little as sun light does.
-                    float depth_to_sun = OpticalDepthToSun(point, weather, footprint);
+                    float depth_to_sun = OpticalDepthToSun(place, weather, footprint);
                     ambient *= mix(0.35, 1.0, exp(-depth_to_sun * 0.25));
                     vec3 source = SunScattering(sun_irradiance, depth_to_sun, nu, mu_s) * SUN_GAIN + ambient;
 

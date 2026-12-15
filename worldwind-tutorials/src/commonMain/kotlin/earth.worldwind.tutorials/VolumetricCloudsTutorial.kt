@@ -16,7 +16,11 @@ import kotlin.time.Instant
  */
 class VolumetricCloudsTutorial(engine: WorldWind) : AbstractTutorial(engine) {
     override val actions = ArrayList(views.keys)
-    private val clouds = CloudLayer().apply { coverage = 0.55f }
+    private val clouds = CloudLayer().apply {
+        coverage = 0.55f
+        windSpeed = 30.0
+        windHeading = 110.0.degrees
+    }
     private val atmospheres get() = engine.layers.filterIsInstance<AtmosphereLayer>()
 
     override fun start() {

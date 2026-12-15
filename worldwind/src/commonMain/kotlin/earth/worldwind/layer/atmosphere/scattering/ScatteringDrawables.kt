@@ -41,7 +41,8 @@ internal class ScatteringView {
     /** Direction to the sun in the globe's Cartesian coordinates. */
     val lightDirection = Vec3()
     var exposure = 4f
-    private val cameraPoint = Vec3()
+    /** The eye point of the last [load] in atmosphere space. */
+    val cameraPoint = Vec3()
     private val sunDirection = Vec3()
 
     fun load(dc: DrawContext, program: ScatteringProgram, space: AtmosphereSpace) {

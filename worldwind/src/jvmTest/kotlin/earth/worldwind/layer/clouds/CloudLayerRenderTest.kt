@@ -7,6 +7,9 @@ import earth.worldwind.draw.DrawableQueue
 import earth.worldwind.draw.DrawableTerrain
 import earth.worldwind.frame.Frame
 import earth.worldwind.geom.Angle.Companion.degrees
+import earth.worldwind.geom.Angle.Companion.radians
+import earth.worldwind.geom.Matrix4
+import earth.worldwind.geom.Position
 import earth.worldwind.geom.Vec3
 import earth.worldwind.layer.atmosphere.scattering.ComputingWindow
 import earth.worldwind.layer.atmosphere.scattering.DrawableScatteringPrecompute
@@ -19,10 +22,15 @@ import io.mockk.mockk
 import io.mockk.verify
 import io.mockk.verifyOrder
 import kotlin.math.PI
+import kotlin.math.asin
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlin.test.*
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
+import kotlin.time.TestTimeSource
 
 /** Renders the cloud layer through the engine with a stub GL that builds every program and framebuffer. */
 class CloudLayerRenderTest {
@@ -329,5 +337,99 @@ class CloudLayerRenderTest {
 
         assertEquals(4.5f, clouds.bottom)
         assertEquals(16.5f, clouds.top)
+    }
+
+    private val clock = TestTimeSource()
+
+    private fun renderInWind(speed: Double, heading: Double = 90.0): Boolean {
+        layer.clock = clock
+        layer.windSpeed = speed
+        layer.windHeading = heading.degrees
+        return engine.renderFrame(Frame())
+    }
+
+    /** Where the clouds that were at the camera when nothing had moved are now. */
+    private fun cloudsFromTheCamera(): Position {
+        val rotation = render().filterIsInstance<DrawableClouds>().single().drift
+        val camera = engine.camera.position
+        val point = engine.globe.geographicToCartesianNormal(camera.latitude, camera.longitude, Vec3())
+        point.multiplyByMatrix(Matrix4().transposeMatrix(rotation))
+        return Position(asin(point.y).radians, atan2(point.x, point.z).radians, 0.0)
+    }
+
+    @Test
+    fun theWindCarriesTheCloudsToItsHeadingAtItsSpeed() {
+        computeTables()
+        val camera = engine.camera.position
+        for ((heading, north, east) in listOf(Triple(0.0, 1.0, 0.0), Triple(90.0, 0.0, 1.0), Triple(225.0, -sqrt(0.5), -sqrt(0.5)))) {
+            val before = cloudsFromTheCamera()
+            renderInWind(20.0, heading)
+            clock += 100.seconds
+            renderInWind(0.0)
+            val after = cloudsFromTheCamera()
+
+            val radius = engine.globe.equatorialRadius
+            assertEquals(2000.0 * north, (after.latitude.inRadians - before.latitude.inRadians) * radius, 5.0)
+            val movedEast = (after.longitude.inRadians - before.longitude.inRadians) * radius * cos(camera.latitude.inRadians)
+            assertEquals(2000.0 * east, movedEast, 5.0)
+        }
+    }
+
+    @Test
+    fun windSetAfterATimeWithoutFramesDoesNotThrowTheCloudsForward() {
+        computeTables()
+        renderInWind(0.0)
+        clock += 1000.seconds
+        renderInWind(20.0)
+
+        assertEquals(Matrix4(), render().filterIsInstance<DrawableClouds>().single().drift)
+    }
+
+    @Test
+    fun windThatIsNoNumberIsNoWind() {
+        computeTables()
+        renderInWind(Double.NaN)
+        while (!noise().isReady) noise().generate(dc)
+        clock += 10.seconds
+
+        assertFalse(renderInWind(Double.NaN))
+        assertEquals(Matrix4(), render().filterIsInstance<DrawableClouds>().single().drift)
+    }
+
+    @Test
+    fun everyWindowHasTheWindsHeadingAtItsOwnCamera() {
+        computeTables()
+        val other = WorldWind(gl, engine.renderResourceCache).apply {
+            setupViewport(800, 600, 2f)
+            camera.position.set(0.0.degrees, 5.0.degrees, 3e5)
+            layers.addLayer(layer)
+        }
+        val before = cloudsFromTheCamera()
+        renderInWind(20.0)
+        repeat(10) {
+            clock += 10.seconds
+            other.renderFrame(Frame())
+            engine.renderFrame(Frame())
+        }
+
+        val radius = engine.globe.equatorialRadius
+        val after = cloudsFromTheCamera()
+        assertEquals(0.0, (after.latitude.inRadians - before.latitude.inRadians) * radius, 5.0)
+        val east = (after.longitude.inRadians - before.longitude.inRadians) * radius * cos(engine.camera.position.latitude.inRadians)
+        assertEquals(2000.0, east, 5.0)
+    }
+
+    @Test
+    fun onlyWindNearTheCameraKeepsTheGlobeDrawing() {
+        computeTables()
+        render()
+        while (!noise().isReady) noise().generate(dc)
+        engine.camera.position.altitude = 2000.0
+
+        // The imagery and the terrain of this globe ask for no frames.
+        assertFalse(renderInWind(0.0))
+        assertTrue(renderInWind(20.0))
+        engine.camera.position.altitude = 1.2e7
+        assertFalse(renderInWind(20.0))
     }
 }
