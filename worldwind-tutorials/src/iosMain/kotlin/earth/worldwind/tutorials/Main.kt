@@ -283,6 +283,7 @@ object Tutorials {
         TutorialFactory("analyticSurface", "Analytic Surfaces", ::AnalyticSurfaceTutorial),
         TutorialFactory("terrainProfile", "Terrain Profile", ::TerrainProfileTutorial),
         TutorialFactory("precomputedAtmosphere", "Precomputed Atmosphere", ::PrecomputedAtmosphereTutorial),
+        TutorialFactory("volumetricClouds", "Volumetric Clouds", ::VolumetricCloudsTutorial),
         // 3D models & formats
         TutorialFactory("collada", "COLLADA", ::ColladaTutorial),
         TutorialFactory("gltf", "GLTF", ::GltfTutorial),

@@ -1,0 +1,333 @@
+package earth.worldwind.layer.clouds
+
+import earth.worldwind.WorldWind
+import earth.worldwind.draw.DrawContext
+import earth.worldwind.draw.Drawable
+import earth.worldwind.draw.DrawableQueue
+import earth.worldwind.draw.DrawableTerrain
+import earth.worldwind.frame.Frame
+import earth.worldwind.geom.Angle.Companion.degrees
+import earth.worldwind.geom.Vec3
+import earth.worldwind.layer.atmosphere.scattering.ComputingWindow
+import earth.worldwind.layer.atmosphere.scattering.DrawableScatteringPrecompute
+import earth.worldwind.layer.atmosphere.scattering.ScatteringTables
+import earth.worldwind.render.RenderResourceCache
+import earth.worldwind.util.kgl.*
+import io.mockk.clearMocks
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+import io.mockk.verifyOrder
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+import kotlin.test.*
+import kotlin.time.Instant
+
+/** Renders the cloud layer through the engine with a stub GL that builds every program and framebuffer. */
+class CloudLayerRenderTest {
+    private val gl = mockk<Kgl>(relaxed = true) {
+        every { createShader(any()) } returns KglShader(1)
+        every { createProgram() } returns KglProgram(1)
+        every { createBuffer() } returns KglBuffer(1)
+        every { createFramebuffer() } returns KglFramebuffer(1)
+        every { createTexture() } returns KglTexture(1)
+        every { getShaderParameteri(any(), any()) } returns GL_TRUE
+        every { getProgramParameteri(any(), any()) } returns GL_TRUE
+        every { checkFramebufferStatus(any()) } returns GL_FRAMEBUFFER_COMPLETE
+        every { supportsTexture3D } returns true
+    }
+    private val engine = WorldWind(gl, RenderResourceCache()).apply {
+        setupViewport(800, 600, 2f)
+        camera.position.set(30.0.degrees, (-85.0).degrees, 3e5)
+    }
+    private val layer = CloudLayer()
+    private val dc = DrawContext(gl)
+
+    init {
+        engine.layers.addLayer(layer)
+    }
+
+    private fun render(): List<Drawable> {
+        val frame = Frame().also { engine.renderFrame(it) }
+        return (0 until frame.drawableQueue.count).mapNotNull { frame.drawableQueue.getDrawable(it) }
+    }
+
+    private fun tables() = engine.renderResourceCache[ScatteringTables.KEY] as ScatteringTables
+
+    private fun noise() = engine.renderResourceCache[CloudNoise.KEY] as CloudNoise
+
+    private fun computeTables() {
+        render()
+        while (tables().state == ScatteringTables.State.PENDING) tables().precompute(dc)
+        // The tables take some hundred thousand calls, which the stub would keep for every test.
+        clearMocks(gl, answers = false)
+    }
+
+    @AfterTest
+    fun forgetCalls() = clearMocks(gl)
+
+    private fun drawClouds() = render().filterIsInstance<DrawableClouds>().single().draw(dc)
+
+    @Test
+    fun untilTheAtmosphereTablesAreReadyOnlyTheirComputationIsQueued() {
+        val drawables = render()
+
+        assertTrue(drawables.any { it is DrawableScatteringPrecompute })
+        assertTrue(drawables.none { it is DrawableClouds })
+    }
+
+    @Test
+    fun theNoiseIsDrawnOverFramesBeforeTheFirstClouds() {
+        computeTables()
+        val drawn = mutableListOf<Int>()
+        every { gl.drawArrays(GL_TRIANGLE_STRIP, 0, capture(drawn)) } returns Unit
+
+        var frames = 0
+        do {
+            drawClouds()
+            frames++
+        } while (!noise().isReady)
+
+        assertEquals(CloudNoise.SIZE / CloudNoise.LAYERS_PER_FRAME, frames)
+        assertEquals(CloudNoise.SIZE, drawn.size)
+        verify(exactly = 1) { gl.generateMipmap(GL_TEXTURE_3D) }
+    }
+
+    @Test
+    fun readyCloudsAreMarchedIntoASmallerTargetAndDrawnOverTheFrameWithoutWritingDepth() {
+        computeTables()
+        render()
+        while (!noise().isReady) noise().generate(dc)
+        dc.viewport.set(0, 0, 800, 600)
+        val masks = mutableListOf<Boolean>()
+        val drawn = mutableListOf<Int>()
+        val viewports = mutableListOf<Pair<Int, Int>>()
+        every { gl.depthMask(capture(masks)) } returns Unit
+        every { gl.drawArrays(GL_TRIANGLE_STRIP, 0, capture(drawn)) } returns Unit
+        every { gl.viewport(0, 0, any(), any()) } answers { viewports += thirdArg<Int>() to arg<Int>(3) }
+
+        drawClouds()
+
+        assertEquals(listOf(4, 4), drawn)
+        assertEquals(listOf(267 to 200, 800 to 600, 267 to 200, 800 to 600), viewports)
+        assertEquals(listOf(false, true), masks)
+    }
+
+    private fun drawCloudsOverTerrain(): List<Pair<Int, Int>> {
+        computeTables()
+        render()
+        while (!noise().isReady) noise().generate(dc)
+        dc.viewport.set(0, 0, 800, 600)
+        dc.drawableTerrain = mockk<DrawableQueue>(relaxed = true) {
+            every { count } returns 1
+            every { getDrawable(0) } returns mockk<DrawableTerrain>(relaxed = true) {
+                every { useVertexPointAttrib(any(), any()) } returns true
+            }
+        }
+        val viewports = mutableListOf<Pair<Int, Int>>()
+        every { gl.viewport(0, 0, any(), any()) } answers { viewports += thirdArg<Int>() to arg<Int>(3) }
+        drawClouds()
+        return viewports
+    }
+
+    @Test
+    fun shadowsAreFoundInTheSmallerTargetBeforeTheCloudsAreMarched() {
+        assertEquals(List(3) { listOf(267 to 200, 800 to 600) }.flatten(), drawCloudsOverTerrain())
+        assertEquals(KglFramebuffer.NONE, dc.currentFramebuffer)
+    }
+
+    @Test
+    fun cloudsThatCastNoShadowsCostNoPassForThem() {
+        layer.isCastingShadows = false
+
+        assertEquals(List(2) { listOf(267 to 200, 800 to 600) }.flatten(), drawCloudsOverTerrain())
+    }
+
+    @Test
+    fun theStateTheMarchChangesIsRestored() {
+        computeTables()
+        render()
+        while (!noise().isReady) noise().generate(dc)
+        dc.viewport.set(0, 0, 800, 600)
+
+        drawClouds()
+
+        verifyOrder {
+            gl.disable(GL_BLEND)
+            gl.depthFunc(GL_ALWAYS)
+            gl.enable(GL_BLEND)
+            gl.depthFunc(GL_LEQUAL)
+        }
+        assertEquals(KglFramebuffer.NONE, dc.currentFramebuffer)
+    }
+
+    @Test
+    fun aTargetIsKeptWhileTheViewportKeepsItsSize() {
+        val target = CloudTarget.obtain(dc, 267, 200)
+
+        assertSame(target, CloudTarget.obtain(dc, 267, 200))
+        assertNotSame(target, CloudTarget.obtain(dc, 300, 200))
+    }
+
+    @Test
+    fun everyWindowHasItsOwnTargetAndALostContextDropsIt() {
+        val target = CloudTarget.obtain(dc, 267, 200)
+
+        assertNotSame(target, CloudTarget.obtain(DrawContext(gl), 267, 200))
+        dc.contextLost()
+        assertNull(dc.cloudTarget)
+    }
+
+    @Test
+    fun aShellWithoutThicknessDrawsNoClouds() {
+        computeTables()
+        layer.topAltitude = layer.bottomAltitude
+
+        assertTrue(render().none { it is DrawableClouds })
+    }
+
+    @Test
+    fun aClearSkyDrawsNoClouds() {
+        computeTables()
+        layer.coverage = 0f
+        assertTrue(render().none { it is DrawableClouds })
+
+        layer.coverage = 0.5f
+        layer.density = 0f
+        assertTrue(render().none { it is DrawableClouds })
+    }
+
+    /** The sine of the height at the camera of the light on the clouds, for a light [height] degrees high there. */
+    private fun lightOnClouds(height: Double): Double {
+        val camera = engine.camera.position
+        val up = engine.globe.geographicToCartesianNormal(camera.latitude, camera.longitude, Vec3())
+        val north = engine.globe.geographicToCartesianNormal(camera.latitude.plusDegrees(90.0), camera.longitude, Vec3())
+        val light = Vec3(north).multiply(cos(height / 180 * PI)).add(Vec3(up).multiply(sin(height / 180 * PI)))
+        engine.lightDirectionProvider = { it.lightDirection.copy(light) }
+        val onClouds = render().filterIsInstance<DrawableClouds>().single().view.lightDirection
+        assertEquals(1.0, onClouds.magnitude, 1e-9)
+        return onClouds.dot(up)
+    }
+
+    @Test
+    fun withoutATimeOfDayTheLightReachesAllCloudsInSight() {
+        computeTables()
+
+        engine.camera.position.altitude = 1e3
+        assertEquals(sin(PI / 4), lightOnClouds(45.0), 1e-9)
+        assertTrue(lightOnClouds(-30.0) > 0.3)
+
+        engine.camera.position.altitude = 1.2e7
+        assertTrue(lightOnClouds(45.0) > 0.99)
+    }
+
+    @Test
+    fun theSunOfATimeOfDayIsNotMoved() {
+        computeTables()
+        engine.time = Instant.parse("2026-06-21T06:00:00Z")
+        val frame = Frame().also { engine.renderFrame(it) }
+        val clouds = (0 until frame.drawableQueue.count).firstNotNullOf { frame.drawableQueue.getDrawable(it) as? DrawableClouds }
+
+        assertEquals(frame.lightDirection, clouds.view.lightDirection)
+    }
+
+    @Test
+    fun twoLayersThatNeedTheTablesQueueTheirComputationOnceAFrame() {
+        engine.layers.addLayer(CloudLayer())
+
+        assertEquals(1, render().count { it is DrawableScatteringPrecompute })
+    }
+
+    @Test
+    fun aDeviceThatCannotMakeTheNoiseIsNotAskedForFramesForever() {
+        computeTables()
+        every { gl.supportsTexture3D } returns false
+        drawClouds()
+
+        assertTrue(noise().isFailed)
+        assertTrue(render().none { it is DrawableClouds })
+    }
+
+    @Test
+    fun aDeviceThatCannotComputeTheTablesDrawsNoClouds() {
+        every { gl.supportsTexture3D } returns false
+        render()
+        tables().precompute(dc)
+
+        assertEquals(ScatteringTables.State.UNSUPPORTED, tables().state)
+        assertTrue(render().none { it is DrawableClouds || it is DrawableScatteringPrecompute })
+    }
+
+    @Test
+    fun aSecondWindowLeavesTheNoiseToTheFirst() {
+        val noise = CloudNoise()
+        var first = 0
+        every { gl.drawArrays(any(), any(), any()) } answers { first++ }
+        noise.generate(dc)
+        assertEquals(CloudNoise.LAYERS_PER_FRAME, first)
+        var drawn = 0
+        every { gl.drawArrays(any(), any(), any()) } answers { drawn++ }
+
+        noise.generate(DrawContext(gl))
+
+        assertEquals(0, drawn)
+    }
+
+    @Test
+    fun aWindowThatStopsDrawingHandsTheNoiseOver() {
+        val noise = CloudNoise()
+        noise.generate(dc)
+        val other = DrawContext(gl)
+        var drawn = 0
+        every { gl.drawArrays(any(), any(), any()) } answers { drawn++ }
+
+        repeat(ComputingWindow.MAX_IDLE_DRAWS - 1) { noise.generate(other) }
+        assertEquals(0, drawn)
+        repeat(CloudNoise.SIZE / CloudNoise.LAYERS_PER_FRAME - 1) { noise.generate(other) }
+
+        assertEquals(CloudNoise.SIZE - CloudNoise.LAYERS_PER_FRAME, drawn)
+        assertTrue(noise.isReady)
+        verify(exactly = 2) { gl.createFramebuffer() }
+    }
+
+    @Test
+    fun everyFrameQueuesTheTablesComputationWhileTheOneBeforeIsStillHeld() {
+        repeat(3) { assertEquals(1, render().count { it is DrawableScatteringPrecompute }) }
+    }
+
+    @Test
+    fun everyWindowOnACacheQueuesTheTablesComputation() {
+        val other = WorldWind(gl, engine.renderResourceCache).apply {
+            setupViewport(800, 600, 1f)
+            camera.position.set(30.0.degrees, (-85.0).degrees, 3e5)
+            layers.addLayer(CloudLayer())
+        }
+        render()
+
+        val frame = Frame().also { other.renderFrame(it) }
+
+        assertTrue((0 until frame.drawableQueue.count).any { frame.drawableQueue.getDrawable(it) is DrawableScatteringPrecompute })
+    }
+
+    @Test
+    fun theComputationLeavesTheShadowMapsToBeBoundAgain() {
+        render()
+        dc.lastShadowTextureBindStamp = 5L
+
+        tables().precompute(dc)
+
+        assertEquals(-1L, dc.lastShadowTextureBindStamp)
+    }
+
+    @Test
+    fun theShellRisesWithTheGlobesVerticalExaggeration() {
+        computeTables()
+        engine.globe.verticalExaggeration = 3.0
+
+        val clouds = render().filterIsInstance<DrawableClouds>().single()
+
+        assertEquals(4.5f, clouds.bottom)
+        assertEquals(16.5f, clouds.top)
+    }
+}

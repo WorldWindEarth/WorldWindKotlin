@@ -220,6 +220,7 @@ fun main() {
             "Analytic Surfaces" to AnalyticSurfaceTutorial(wwd.engine),
             "Terrain Profile" to TerrainProfileTutorial(wwd.engine),
             "Precomputed Atmosphere" to PrecomputedAtmosphereTutorial(wwd.engine),
+            "Volumetric Clouds" to VolumetricCloudsTutorial(wwd.engine),
             // 3D models & formats
             "COLLADA" to ColladaTutorial(wwd.engine).also { tutorial ->
                 mainScope.launch {

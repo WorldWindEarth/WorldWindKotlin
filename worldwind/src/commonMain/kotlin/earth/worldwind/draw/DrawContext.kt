@@ -139,6 +139,8 @@ open class DrawContext(val gl: Kgl) {
      * a frame. Reset to `-1` on context reset.
      */
     var lastShadowTextureBindStamp: Long = -1L
+    /** The reduced-resolution target the cloud layer draws into in this context. */
+    internal var cloudTarget: earth.worldwind.layer.clouds.CloudTarget? = null
     /**
      * Per-frame sightline-receiver state. Populated by [DrawableSightline] when its depth pass
      * runs (BACKGROUND group); read by every shape program that splices in
@@ -655,6 +657,7 @@ open class DrawContext(val gl: Kgl) {
         sensorFrameDepthFramebufferCache?.release(this)
         sensorFrameDepthTextureCache?.release(this)
         for (slots in gaussianPassFramebufferCache.values) for (framebuffer in slots) framebuffer?.release(this)
+        cloudTarget?.release(this)
         unitSquareBufferCache?.release(this)
         rectangleElementsBufferCache?.release(this)
         defaultTextureCache?.release(this)
@@ -678,6 +681,7 @@ open class DrawContext(val gl: Kgl) {
         sensorFrameDepthTextureCache = null
         gaussianPassFramebufferCache.clear()
         gaussianPassFramebufferParity.clear()
+        cloudTarget = null
         unitSquareBufferCache = null
         rectangleElementsBufferCache = null
         defaultTextureCache = null

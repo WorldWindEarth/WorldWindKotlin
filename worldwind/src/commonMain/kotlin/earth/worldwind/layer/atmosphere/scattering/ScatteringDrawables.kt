@@ -102,6 +102,8 @@ internal class DrawableScatteringSky private constructor() : Drawable {
         dc.gl.frontFace(GL_CCW)
         tables.unbind3D(dc, GL_TEXTURE0 + ScatteringProgram.TABLE_UNIT)
         dc.activeTextureUnit(GL_TEXTURE0)
+        // The tables took texture units the shadow cascades are bound to once a frame.
+        dc.lastShadowTextureBindStamp = -1L
     }
 
     companion object {
@@ -169,6 +171,8 @@ internal class DrawableScatteringGround private constructor() : Drawable {
         dc.gl.blendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA)
         dc.gl.disableVertexAttribArray(1 /*vertexTexCoord*/)
         dc.activeTextureUnit(GL_TEXTURE0)
+        // The tables took texture units the shadow cascades are bound to once a frame.
+        dc.lastShadowTextureBindStamp = -1L
     }
 
     private fun drawTerrain(dc: DrawContext, program: ScatteringGroundProgram, nightTexture: Texture?) {

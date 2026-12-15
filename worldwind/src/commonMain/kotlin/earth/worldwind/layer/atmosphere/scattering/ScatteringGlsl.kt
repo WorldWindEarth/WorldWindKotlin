@@ -319,14 +319,16 @@ internal object ScatteringGlsl {
             float sun_dir_y = sqrt(max(1.0 - sun_dir_x * sun_dir_x - mu_s * mu_s, 0.0));
             vec3 omega_s = vec3(sun_dir_x, sun_dir_y, mu_s);
 
-            const int SAMPLE_COUNT = 16;
-            const float dphi = PI / float(SAMPLE_COUNT);
-            const float dtheta = PI / float(SAMPLE_COUNT);
+            // The reference takes 32 azimuths: 12 change the sky by 0.2% by day, fewer zenith angles by over 1%.
+            const int ZENITH_COUNT = 16;
+            const int AZIMUTH_COUNT = 12;
+            const float dphi = 2.0 * PI / float(AZIMUTH_COUNT);
+            const float dtheta = PI / float(ZENITH_COUNT);
             vec3 rayleigh_mie = vec3(0.0);
             float rayleigh_density = RayleighDensity(r - BOTTOM_RADIUS);
             float mie_density = MieDensity(r - BOTTOM_RADIUS);
 
-            for (int l = 0; l < SAMPLE_COUNT; ++l) {
+            for (int l = 0; l < ZENITH_COUNT; ++l) {
                 float theta = (float(l) + 0.5) * dtheta;
                 float cos_theta = cos(theta);
                 float sin_theta = sin(theta);
@@ -334,14 +336,12 @@ internal object ScatteringGlsl {
 
                 float distance_to_ground = 0.0;
                 vec3 transmittance_to_ground = vec3(0.0);
-                float ground_albedo = 0.0;
                 if (ray_r_theta_intersects_ground) {
                     distance_to_ground = DistanceToBottomAtmosphereBoundary(r, cos_theta);
                     transmittance_to_ground = GetTransmittance(transmittance_texture, r, cos_theta, distance_to_ground, true);
-                    ground_albedo = GROUND_ALBEDO;
                 }
 
-                for (int m = 0; m < 2 * SAMPLE_COUNT; ++m) {
+                for (int m = 0; m < AZIMUTH_COUNT; ++m) {
                     float phi = (float(m) + 0.5) * dphi;
                     vec3 omega_i = vec3(cos(phi) * sin_theta, sin(phi) * sin_theta, cos_theta);
                     float domega_i = dtheta * dphi * sin_theta;
@@ -351,9 +351,11 @@ internal object ScatteringGlsl {
                         single_rayleigh_texture, single_mie_texture, multiple_scattering_texture,
                         r, omega_i.z, mu_s, nu1, ray_r_theta_intersects_ground, scattering_order - 1);
 
-                    vec3 ground_normal = normalize(zenith_direction * r + omega_i * distance_to_ground);
-                    vec3 ground_irradiance = GetIrradiance(irradiance_texture, BOTTOM_RADIUS, dot(ground_normal, omega_s));
-                    incident_radiance += transmittance_to_ground * ground_albedo * (1.0 / PI) * ground_irradiance;
+                    if (ray_r_theta_intersects_ground) {
+                        vec3 ground_normal = normalize(zenith_direction * r + omega_i * distance_to_ground);
+                        vec3 ground_irradiance = GetIrradiance(irradiance_texture, BOTTOM_RADIUS, dot(ground_normal, omega_s));
+                        incident_radiance += transmittance_to_ground * GROUND_ALBEDO * (1.0 / PI) * ground_irradiance;
+                    }
 
                     float nu2 = dot(omega, omega_i);
                     rayleigh_mie += incident_radiance * (

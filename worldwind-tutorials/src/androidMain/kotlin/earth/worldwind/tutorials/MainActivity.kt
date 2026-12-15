@@ -304,6 +304,11 @@ class MainActivity: AppCompatActivity(), NavigationView.OnNavigationItemSelected
                 "file:///android_asset/precomputed_atmosphere_tutorial.html",
                 R.string.title_precomputed_atmosphere
             )
+            R.id.nav_volumetric_clouds_activity -> loadTutorial(
+                VolumetricCloudsFragment::class.java,
+                "file:///android_asset/volumetric_clouds_tutorial.html",
+                R.string.title_volumetric_clouds
+            )
             R.id.nav_paths_activity -> loadTutorial(
                 PathsFragment::class.java,
                 "file:///android_asset/paths_tutorial.html",
