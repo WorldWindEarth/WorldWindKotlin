@@ -21,6 +21,8 @@ open class DrawableGroundAtmosphere : Drawable {
     var fadeFarAltitude = 0.0
     /** 1 = sun-path day/night dimming active (time-of-day sun), 0 = none (custom light direction). */
     var dayNightStrength = 1f
+    /** The least brightness of the imagery on the night side. */
+    var nightBrightness = 0f
     var program: GroundProgram? = null
     var nightTexture: Texture? = null
     protected val mvpMatrix = Matrix4()
@@ -67,6 +69,7 @@ open class DrawableGroundAtmosphere : Drawable {
 
         // Disable the residual sun-path dimming when no time-of-day sun is active.
         program.loadDayNightStrength(dayNightStrength)
+        program.loadNightBrightness(nightBrightness)
 
         // Use this layer's light direction.
         program.loadLightDirection(lightDirection)

@@ -123,6 +123,8 @@ internal class DrawableScatteringGround private constructor() : Drawable {
     var nightTexture: Texture? = null
     /** 1 when the light is the sun at a time of day, 0 for any other light: then nothing dims the ground. */
     var lightStrength = 1f
+    /** The least brightness of the imagery on the night side. */
+    var nightBrightness = 0f
     private val mvpMatrix = Matrix4()
     private val texCoordMatrix = Matrix3()
     private val fullSphereSector = Sector().setFullSphere()
@@ -151,6 +153,7 @@ internal class DrawableScatteringGround private constructor() : Drawable {
             tables.bind(dc, GL_TEXTURE0 + ScatteringProgram.TABLE_UNIT, ScatteringTable.IRRADIANCE)
             view.load(dc, lightProgram, space)
             lightProgram.loadLightStrength(lightStrength)
+            lightProgram.loadNightBrightness(nightBrightness)
             dc.gl.blendFunc(GL_DST_COLOR, GL_ZERO)
             drawTerrain(dc, lightProgram, null)
         }

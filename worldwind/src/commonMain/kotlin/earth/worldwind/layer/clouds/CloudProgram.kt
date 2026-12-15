@@ -26,6 +26,7 @@ internal open class CloudProgram(parameters: AtmosphereParameters, main: String 
     private var shellId = KglUniformLocation.NONE
     private var shapeId = KglUniformLocation.NONE
     private var marchId = KglUniformLocation.NONE
+    private var nightBrightnessId = KglUniformLocation.NONE
     private val matrixArray = FloatArray(16)
     private val driftArray = FloatArray(9)
     private val turnedArray = FloatArray(9)
@@ -41,6 +42,7 @@ internal open class CloudProgram(parameters: AtmosphereParameters, main: String 
         shellId = gl.getUniformLocation(program, "shell")
         shapeId = gl.getUniformLocation(program, "shape")
         marchId = gl.getUniformLocation(program, "march")
+        nightBrightnessId = gl.getUniformLocation(program, "nightBrightness")
         gl.uniform1i(gl.getUniformLocation(program, "noiseTexture"), NOISE_UNIT)
         gl.uniform1i(gl.getUniformLocation(program, "irradianceTexture"), IRRADIANCE_UNIT)
         gl.uniform1i(gl.getUniformLocation(program, "terrainTexture"), TERRAIN_UNIT)
@@ -78,6 +80,9 @@ internal open class CloudProgram(parameters: AtmosphereParameters, main: String 
     /** A march's most steps, the length of the shortest in kilometers and the distance from the eye they grow from. */
     fun loadMarch(steps: Int, shortestStep: Float, growthDistance: Float) =
         gl.uniform3f(marchId, steps.toFloat(), shortestStep, growthDistance)
+
+    /** The least brightness of the clouds, 0..1. */
+    fun loadNightBrightness(brightness: Float) = gl.uniform1f(nightBrightnessId, brightness)
 
     companion object {
         const val NOISE_UNIT = 0
@@ -118,6 +123,7 @@ internal open class CloudProgram(parameters: AtmosphereParameters, main: String 
             uniform vec2 shell;
             uniform vec2 shape;
             uniform vec3 march;
+            uniform float nightBrightness;
             in vec3 farPoint;
             out vec4 fragColor;
 
@@ -546,7 +552,8 @@ internal open class CloudProgram(parameters: AtmosphereParameters, main: String 
                     transmittanceTexture, scatteringTexture, ClampToAtmosphere(camera), direction, mean_distance, sunDirection,
                     air_transmittance);
                 radiance = radiance * air_transmittance + air_radiance * opacity;
-                fragColor = OverGround(Gamma(ToneMap(radiance / opacity, exposure)), opacity);
+                vec3 color = max(Gamma(ToneMap(radiance / opacity, exposure)), vec3(nightBrightness));
+                fragColor = OverGround(color, opacity);
 
                 vec4 clip = mvpMatrix * vec4(ray * (front / kilometers_per_meter), 1.0);
                 gl_FragDepth = clip.w > 0.0 ? clamp(clip.z / clip.w * 0.5 + 0.5, 0.0, 0.9999999) : 0.0;

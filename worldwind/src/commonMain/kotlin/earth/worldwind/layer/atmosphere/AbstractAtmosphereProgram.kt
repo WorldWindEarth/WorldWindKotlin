@@ -37,6 +37,7 @@ abstract class AbstractAtmosphereProgram: AbstractShaderProgram() {
     private var exposureId = KglUniformLocation.NONE
     private var groundStrengthId = KglUniformLocation.NONE
     private var dayNightStrengthId = KglUniformLocation.NONE
+    private var nightBrightnessId = KglUniformLocation.NONE
     private val array = FloatArray(16)
 
     /**
@@ -112,6 +113,8 @@ abstract class AbstractAtmosphereProgram: AbstractShaderProgram() {
         gl.uniform1f(groundStrengthId, 1f)
         dayNightStrengthId = gl.getUniformLocation(program, "dayNightStrength")
         gl.uniform1f(dayNightStrengthId, 1f)
+        nightBrightnessId = gl.getUniformLocation(program, "nightBrightness")
+        gl.uniform1f(nightBrightnessId, 0f)
     }
 
     fun loadFragMode(fragMode: FragMode) { gl.uniform1i(fragModeId, fragMode.asInt) }
@@ -152,6 +155,9 @@ abstract class AbstractAtmosphereProgram: AbstractShaderProgram() {
 
     /** Day/night sun-path dimming [0, 1]: 1 = terminator active (time-of-day sun), 0 = disabled. */
     fun loadDayNightStrength(strength: Float) { gl.uniform1f(dayNightStrengthId, strength) }
+
+    /** The least brightness [0, 1] of the imagery on the night side. */
+    fun loadNightBrightness(brightness: Float) { gl.uniform1f(nightBrightnessId, brightness) }
 
     fun loadAtmosphereParams(equatorialRadius: Double, atmosphereAltitude: Double) {
         val rayleighScaleDepth = 0.25

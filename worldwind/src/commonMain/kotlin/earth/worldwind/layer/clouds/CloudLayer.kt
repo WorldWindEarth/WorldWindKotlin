@@ -77,6 +77,8 @@ open class CloudLayer : AbstractLayer("Clouds") {
     var isCastingShadows = true
     /** Exposure of the clouds' light, the atmosphere layer's `scatteringExposure`. */
     var exposure = 4f
+    /** The least brightness of the clouds, 0..1: a third of the atmosphere layer's, as imagery is much darker than white. */
+    var nightBrightness = 0f
     /**
      * Speed of the wind that carries the clouds and their shadows over the globe, meters per second of real time, not of
      * [earth.worldwind.WorldWind.time]. With any wind the globe is drawn again and again, as often as the motion shows:
@@ -125,6 +127,7 @@ open class CloudLayer : AbstractLayer("Clouds") {
         drawable.view.lightDirection.copy(rc.lightDirection)
         if (rc.time == null) raiseLight(rc, drawable.view.lightDirection)
         drawable.view.exposure = exposure
+        drawable.nightBrightness = nightBrightness.coerceIn(0f, 1f)
         drawable.drift.copy(window.drift.matrix)
         drawable.bottom = (bottom / 1000).toFloat()
         drawable.top = (top / 1000).toFloat()

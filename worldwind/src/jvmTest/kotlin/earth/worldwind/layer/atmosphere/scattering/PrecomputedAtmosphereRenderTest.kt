@@ -6,12 +6,14 @@ import earth.worldwind.draw.Drawable
 import earth.worldwind.frame.Frame
 import earth.worldwind.geom.Angle.Companion.degrees
 import earth.worldwind.layer.atmosphere.AtmosphereLayer
+import earth.worldwind.layer.atmosphere.DrawableGroundAtmosphere
 import earth.worldwind.layer.atmosphere.DrawableSkyAtmosphere
 import earth.worldwind.render.RenderResourceCache
 import earth.worldwind.util.kgl.*
 import io.mockk.every
 import io.mockk.mockk
 import kotlin.test.*
+import kotlin.time.Instant
 
 /** Renders the atmosphere layer through the engine with a stub GL and checks which atmosphere it queues. */
 class PrecomputedAtmosphereRenderTest {
@@ -105,5 +107,26 @@ class PrecomputedAtmosphereRenderTest {
         assertEquals(ScatteringTables.State.UNSUPPORTED, tables().state)
         assertTrue(drawables.any { it is DrawableSkyAtmosphere })
         assertTrue(drawables.none { it is DrawableScatteringPrecompute || it is DrawableScatteringSky })
+    }
+
+    @Test
+    fun theNightIsDimmedWithoutItsImage() {
+        engine.time = Instant.parse("2026-12-15T21:00:00Z")
+        layer.nightImageSource = null
+        layer.nightBrightness = 0.3f
+
+        val analytic = render().filterIsInstance<DrawableGroundAtmosphere>().single()
+        layer.isPrecomputedScattering = true
+        render()
+        val dc = DrawContext(gl)
+        while (tables().state == ScatteringTables.State.PENDING) tables().precompute(dc)
+        val scattering = render().filterIsInstance<DrawableScatteringGround>().single()
+
+        assertNull(analytic.nightTexture)
+        assertEquals(1f, analytic.dayNightStrength)
+        assertEquals(0.3f, analytic.nightBrightness)
+        assertNull(scattering.nightTexture)
+        assertEquals(1f, scattering.lightStrength)
+        assertEquals(0.3f, scattering.nightBrightness)
     }
 }

@@ -41,6 +41,7 @@ class GroundProgram: AbstractAtmosphereProgram() {
             uniform float scaleDepth;		    /* The scale depth (i.e. the altitude at which the atmosphere's average density is found) */
             uniform float scaleOverScaleDepth;	/* fScale / fScaleDepth */
             uniform float groundStrength;       /* 1 = full atmosphere (space), 0 = none (near ground) */
+            uniform float nightBrightness;      /* least brightness of the imagery on the night side */
             uniform float dayNightStrength;     /* 1 = sun-path day/night dimming (time-of-day sun), 0 = none */
 
             attribute vec4 vertexPoint;
@@ -136,7 +137,7 @@ class GroundProgram: AbstractAtmosphereProgram() {
                    it only when no time-of-day sun is active (no terminator to carry). */
                 vec3 sunAttenuate = exp(-(lastDepth * lightScale) * (invWavelength * Kr4PI + Km4PI));
                 float dayNight = mix(1.0, dot(sunAttenuate, vec3(0.2126, 0.7152, 0.0722)), dayNightStrength);
-                secondaryColor = mix(vec3(dayNight), attenuate, hueStrength);
+                secondaryColor = max(mix(vec3(dayNight), attenuate, hueStrength), vec3(nightBrightness));
 
                 /* Transform the vertex point by the modelview-projection matrix */
                 gl_Position = mvpMatrix * vertexPoint;

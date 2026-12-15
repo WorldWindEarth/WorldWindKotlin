@@ -212,25 +212,30 @@ internal abstract class ScatteringGroundProgram(parameters: AtmosphereParameters
  * the sky's light on the ground relative to a noon sun, so imagery under a high sun keeps its look.
  */
 internal class ScatteringLightProgram(parameters: AtmosphereParameters) : ScatteringGroundProgram(
-    parameters, "uniform sampler2D irradianceTexture; uniform float lightStrength;", """
+    parameters, "uniform sampler2D irradianceTexture; uniform float lightStrength; uniform float nightBrightness;", """
         vec3 sky;
         vec3 sun = GetSunAndSkyIrradiance(transmittanceTexture, irradianceTexture, point, normalize(point), sunDirection, sky);
         vec3 noon = SOLAR_IRRADIANCE * GetTransmittanceToTopAtmosphereBoundary(transmittanceTexture, BOTTOM_RADIUS, 1.0) +
             GetIrradiance(irradianceTexture, BOTTOM_RADIUS, 1.0);
         vec3 light = mix(vec3(1.0), (sun + sky) / noon, lightStrength);
         vec3 transmittance = GetTransmittanceToPoint(transmittanceTexture, camera, viewRay, pointDistance);
-        fragColor = vec4(Gamma(min(transmittance * light, vec3(1.0))), 1.0);
+        fragColor = vec4(max(Gamma(min(transmittance * light, vec3(1.0))), vec3(nightBrightness)), 1.0);
     """
 ) {
     private var lightStrengthId = KglUniformLocation.NONE
+    private var nightBrightnessId = KglUniformLocation.NONE
 
     override fun initProgram(dc: DrawContext) {
         super.initProgram(dc)
         lightStrengthId = gl.getUniformLocation(program, "lightStrength")
+        nightBrightnessId = gl.getUniformLocation(program, "nightBrightness")
     }
 
     /** 1 dims the ground by the sun's height, 0 leaves it lit: for a light that is not the sun at a time of day. */
     fun loadLightStrength(strength: Float) = gl.uniform1f(lightStrengthId, strength)
+
+    /** The least brightness of the imagery, 0..1. */
+    fun loadNightBrightness(brightness: Float) = gl.uniform1f(nightBrightnessId, brightness)
 }
 
 /**

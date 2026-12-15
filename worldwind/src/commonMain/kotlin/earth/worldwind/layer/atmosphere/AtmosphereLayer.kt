@@ -17,6 +17,7 @@ import earth.worldwind.render.RenderContext
 import earth.worldwind.render.buffer.BufferObject
 import earth.worldwind.render.image.ImageConfig
 import earth.worldwind.render.image.ImageOptions
+import earth.worldwind.render.image.ImageSource
 import earth.worldwind.render.image.ImageSource.Companion.fromResource
 import earth.worldwind.util.NumericArray
 import earth.worldwind.util.kgl.GL_ARRAY_BUFFER
@@ -24,8 +25,11 @@ import earth.worldwind.util.kgl.GL_ELEMENT_ARRAY_BUFFER
 
 open class AtmosphereLayer: AbstractLayer("Atmosphere") {
     override var isPickEnabled = false
-    var nightImageSource = fromResource(AssetsMR.images.black_marble_2016)
+    /** The image of the night side, or null for none. It is made for a view from space: up close it is a blur over the map. */
+    var nightImageSource: ImageSource? = fromResource(AssetsMR.images.black_marble_2016)
     var nightImageOptions = ImageOptions(ImageConfig.RGB_565)
+    /** The least brightness of the imagery on the night side, 0..1: 0 leaves it black under the night image. */
+    var nightBrightness = 0f
     /**
      * Eye altitude (metres) below which the ground-atmosphere scattering is fully faded out, and
      * above [groundFadeFarAltitude] fully applied, with a smoothstep in between. Near the surface
@@ -101,9 +105,13 @@ open class AtmosphereLayer: AbstractLayer("Atmosphere") {
         drawable.view.exposure = scatteringExposure
         // No time-of-day sun means no terminator to carry and no night side to light.
         drawable.lightStrength = if (rc.time != null) 1f else 0f
-        drawable.nightTexture = rc.time?.run { rc.getTexture(nightImageSource, nightImageOptions) }
+        drawable.nightBrightness = nightBrightness.coerceIn(0f, 1f)
+        drawable.nightTexture = nightTexture(rc)
         rc.offerSurfaceDrawable(drawable, Double.POSITIVE_INFINITY)
     }
+
+    private fun nightTexture(rc: RenderContext) =
+        if (rc.time != null) nightImageSource?.let { rc.getTexture(it, nightImageOptions) } else null
 
     private fun atmosphereSpace(rc: RenderContext, tables: ScatteringTables) = rc.globe.ellipsoid.let {
         val space = atmosphereSpace
@@ -143,7 +151,8 @@ open class AtmosphereLayer: AbstractLayer("Atmosphere") {
         drawable.dayNightStrength = if (rc.time != null) 1f else 0f
 
         // Use this layer's night image when the light location is different from the eye location.
-        drawable.nightTexture = rc.time?.run { rc.getTexture(nightImageSource, nightImageOptions) }
+        drawable.nightBrightness = nightBrightness.coerceIn(0f, 1f)
+        drawable.nightTexture = nightTexture(rc)
         rc.offerSurfaceDrawable(drawable, Double.POSITIVE_INFINITY)
     }
 

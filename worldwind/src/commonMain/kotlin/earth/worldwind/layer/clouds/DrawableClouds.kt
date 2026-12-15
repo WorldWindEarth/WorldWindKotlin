@@ -32,6 +32,8 @@ internal class DrawableClouds private constructor() : Drawable {
     var coverage = 0f
     /** Extinction of the densest cloud, per kilometer. */
     var extinction = 0f
+    /** The least brightness of the clouds. */
+    var nightBrightness = 0f
     var quality = CloudLayer.Quality.MEDIUM
     /** The pixels of the viewport along each axis that share one ray. */
     var downscale = 1
@@ -149,6 +151,7 @@ internal class DrawableClouds private constructor() : Drawable {
 
         loadClouds(dc, program, tables, noise, space, target)
         program.loadMarch(quality.steps, quality.shortestStep, quality.growthDistance)
+        program.loadNightBrightness(nightBrightness)
 
         // The target keeps every cloud and its depth as marched: nothing of the frame is in it to blend or test with.
         dc.gl.viewport(0, 0, target.width, target.height)
