@@ -345,6 +345,7 @@ fun main() {
 
         fun callAction(actionName: String) {
             currentTutorial?.let { tutorials[it]?.runAction(actionName) }
+            wwd.requestRedraw()
         }
 
         fun createAction(actionName: String) {

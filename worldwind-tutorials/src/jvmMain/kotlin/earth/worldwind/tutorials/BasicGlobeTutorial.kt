@@ -356,7 +356,10 @@ fun main() {
                     actionsPanel.removeAll()
                     tutorial.actions?.forEach { actionName ->
                         actionsPanel.add(JButton(actionName).apply {
-                            addActionListener { tutorial.runAction(actionName) }
+                            addActionListener {
+                                tutorial.runAction(actionName)
+                                wwd?.requestRedraw()
+                            }
                         })
                     }
                     actionsPanel.isVisible = tutorial.actions?.isNotEmpty() == true
