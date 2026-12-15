@@ -60,7 +60,7 @@ abstract class AbstractAtmosphereProgram: AbstractShaderProgram() {
         val kr = 0.0025 // Rayleigh scattering constant
         val km = 0.0010 // Mie scattering constant
         val eSun = 20.0 // Sun brightness constant
-        val g = -0.990 // The Mie phase asymmetry factor
+        val g = -0.9999 // The Mie phase asymmetry factor: the nearer to -1, the smaller the sun's glow
         val exposure = 2.0
         fragModeId = gl.getUniformLocation(program, "fragMode")
         gl.uniform1i(fragModeId, FragMode.PRIMARY.asInt)

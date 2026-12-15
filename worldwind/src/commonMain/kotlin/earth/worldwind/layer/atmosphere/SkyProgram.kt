@@ -124,8 +124,13 @@ class SkyProgram : AbstractAtmosphereProgram() {
             varying vec3 direction;
 
             void main () {
-                float cos = dot(lightDirection, direction) / length(direction);
-                float miePhase = 1.5 * ((1.0 - g2) / (2.0 + g2)) * (1.0 + cos*cos) / pow(1.0 + g2 - 2.0*g*cos, 1.5);
+                vec3 toEye = normalize(direction);
+                float cos = dot(lightDirection, toEye);
+                /* 1 + cos from the sine towards the sun, where the sum loses the digits that a glow this narrow needs */
+                vec3 sine = cross(lightDirection, toEye);
+                float onePlusCos = cos < 0.0 ? dot(sine, sine) / (1.0 - cos) : 1.0 + cos;
+                float miePhase = 1.5 * ((1.0 - g2) / (2.0 + g2)) * (1.0 + cos*cos) /
+                    pow((1.0 + g) * (1.0 + g) - 2.0*g*onePlusCos, 1.5);
                 vec3 color = primaryColor + secondaryColor * miePhase;
                 gl_FragColor = vec4(color * color.b, color.b);
             }
