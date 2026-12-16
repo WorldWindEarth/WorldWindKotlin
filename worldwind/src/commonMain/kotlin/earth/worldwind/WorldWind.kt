@@ -91,9 +91,9 @@ open class WorldWind @JvmOverloads constructor(
      *
      * Limitations while the pass is drawn:
      * - Translucent content that does not go through the pass keeps its distance sort, and the pass composites after
-     *   all of it: Gaussian splats, translucent COLLADA models, translucent 3D Tiles content, and shapes that set their
-     *   own depth writes. A translucent icon, label or path behind such content then shows
-     *   over it.
+     *   all of it: Gaussian splats, and shapes that write depth although translucent. A translucent icon, label or
+     *   shape behind such content then shows over it. Translucent glTF and COLLADA entities and translucent OSM
+     *   buildings go through the pass; 3D Tiles meshes and point clouds are drawn opaque.
      * - The scene is drawn into a single-sample offscreen framebuffer and copied to the window: a multisampled window
      *   (JVM GLCapabilities, a custom Android EGL config) loses its antialiasing, and the window's depth buffer holds
      *   only its cleared value after the frame, for anything that reads it.
