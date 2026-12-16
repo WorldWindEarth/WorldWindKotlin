@@ -27,6 +27,7 @@ internal open class CloudProgram(parameters: AtmosphereParameters, main: String 
     private var shapeId = KglUniformLocation.NONE
     private var marchId = KglUniformLocation.NONE
     private var nightBrightnessId = KglUniformLocation.NONE
+    private var hazeId = KglUniformLocation.NONE
     private val matrixArray = FloatArray(16)
     private val driftArray = FloatArray(9)
     private val turnedArray = FloatArray(9)
@@ -43,6 +44,7 @@ internal open class CloudProgram(parameters: AtmosphereParameters, main: String 
         shapeId = gl.getUniformLocation(program, "shape")
         marchId = gl.getUniformLocation(program, "march")
         nightBrightnessId = gl.getUniformLocation(program, "nightBrightness")
+        hazeId = gl.getUniformLocation(program, "hazeStrength")
         gl.uniform1i(gl.getUniformLocation(program, "noiseTexture"), NOISE_UNIT)
         gl.uniform1i(gl.getUniformLocation(program, "irradianceTexture"), IRRADIANCE_UNIT)
         gl.uniform1i(gl.getUniformLocation(program, "terrainTexture"), TERRAIN_UNIT)
@@ -84,6 +86,9 @@ internal open class CloudProgram(parameters: AtmosphereParameters, main: String 
     /** The least brightness of the clouds, 0..1. */
     fun loadNightBrightness(brightness: Float) = gl.uniform1f(nightBrightnessId, brightness)
 
+    /** Whether the air in front of the clouds has the light of the scattering tables, or that of the sky behind them. */
+    fun loadHaze(isHazy: Boolean) = gl.uniform1f(hazeId, if (isHazy) 1f else 0f)
+
     companion object {
         const val NOISE_UNIT = 0
         /** The transmittance and scattering tables take units 1 and 2. */
@@ -124,6 +129,7 @@ internal open class CloudProgram(parameters: AtmosphereParameters, main: String 
             uniform vec2 shape;
             uniform vec3 march;
             uniform float nightBrightness;
+            uniform float hazeStrength;
             in vec3 farPoint;
             out vec4 fragColor;
 
@@ -149,7 +155,7 @@ internal open class CloudProgram(parameters: AtmosphereParameters, main: String 
             // A march never spans more than this, kilometers: beyond, clouds are under the haze.
             const float MAX_MARCH = 400.0;
             // The octaves of SunScattering stand for a few bounces; a cloud's whiteness comes from hundreds.
-            const float SUN_GAIN = 2.2;
+            const float SUN_GAIN = 5.0;
             // The coarsest a shadow sample reads the noise, kilometers.
             const float SHADOW_FOOTPRINT = 0.3;
             // The way along a ray between samples of WideWeather, kilometers: its finest cells are 70 across.
@@ -551,8 +557,18 @@ internal open class CloudProgram(parameters: AtmosphereParameters, main: String 
                 vec3 air_radiance = GetSkyRadianceToPoint(
                     transmittanceTexture, scatteringTexture, ClampToAtmosphere(camera), direction, mean_distance, sunDirection,
                     air_transmittance);
-                radiance = radiance * air_transmittance + air_radiance * opacity;
-                vec3 color = max(Gamma(ToneMap(radiance / opacity, exposure)), vec3(nightBrightness));
+                if (hazeStrength > 0.0) {
+                    radiance = radiance * air_transmittance + air_radiance * opacity;
+                } else {
+                    // Another atmosphere's air has another color. In front of the sky, far clouds let that through. The
+                    // ground has no haze to let through: there they get one without a color.
+                    float clearness = dot(air_transmittance, vec3(1.0 / 3.0));
+                    float horizon = HorizonCosine(length(ClampToAtmosphere(camera)));
+                    float over_sky = smoothstep(horizon - 0.05, horizon, dot(camera, direction) / length(camera));
+                    radiance = radiance * clearness + vec3(dot(air_radiance, vec3(1.0 / 3.0)) * opacity * (1.0 - over_sky));
+                    opacity *= mix(1.0, clearness, over_sky);
+                }
+                vec3 color = max(Gamma(ToneMap(radiance / max(opacity, 1.0e-4), exposure)), vec3(nightBrightness));
                 fragColor = OverGround(color, opacity);
 
                 vec4 clip = mvpMatrix * vec4(ray * (front / kilometers_per_meter), 1.0);

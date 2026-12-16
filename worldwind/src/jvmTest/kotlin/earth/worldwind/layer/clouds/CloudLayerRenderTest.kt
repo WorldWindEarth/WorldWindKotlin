@@ -11,6 +11,7 @@ import earth.worldwind.geom.Angle.Companion.radians
 import earth.worldwind.geom.Matrix4
 import earth.worldwind.geom.Position
 import earth.worldwind.geom.Vec3
+import earth.worldwind.layer.atmosphere.AtmosphereLayer
 import earth.worldwind.layer.atmosphere.scattering.ComputingWindow
 import earth.worldwind.layer.atmosphere.scattering.DrawableScatteringPrecompute
 import earth.worldwind.layer.atmosphere.scattering.ScatteringTables
@@ -238,6 +239,38 @@ class CloudLayerRenderTest {
         val clouds = (0 until frame.drawableQueue.count).firstNotNullOf { frame.drawableQueue.getDrawable(it) as? DrawableClouds }
 
         assertEquals(frame.lightDirection, clouds.view.lightDirection)
+    }
+
+    private fun clouds() = render().filterIsInstance<DrawableClouds>().single()
+
+    @Test
+    fun cloudsTakeTheHazeOfTheAtmosphereDrawnWithThem() {
+        computeTables()
+        assertTrue(clouds().isHazy, "no atmosphere layer")
+
+        val atmosphere = AtmosphereLayer()
+        engine.layers.addLayer(0, atmosphere)
+        assertFalse(clouds().isHazy, "analytic atmosphere")
+
+        atmosphere.isPrecomputedScattering = true
+        assertTrue(clouds().isHazy, "precomputed atmosphere")
+    }
+
+    @Test
+    fun onlyOverTheGroundOfTheAnalyticAtmosphereCloudsGrowBrighterWithAltitude() {
+        computeTables()
+        val atmosphere = AtmosphereLayer()
+        engine.layers.addLayer(0, atmosphere)
+
+        engine.camera.position.altitude = 1e4
+        assertEquals(layer.exposure, clouds().view.exposure)
+        engine.camera.position.altitude = 2e5
+        val between = clouds().view.exposure
+        engine.camera.position.altitude = 5e5
+        assertTrue(layer.exposure < between && between < clouds().view.exposure)
+
+        atmosphere.isPrecomputedScattering = true
+        assertEquals(layer.exposure, clouds().view.exposure)
     }
 
     @Test

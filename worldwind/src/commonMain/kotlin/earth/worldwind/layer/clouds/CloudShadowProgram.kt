@@ -107,7 +107,7 @@ internal class CloudShadowProgram(parameters: AtmosphereParameters) : CloudProgr
                     transmittanceTexture, scatteringTexture, ClampToAtmosphere(cameraPoint), direction, point_distance,
                     sunDirection, air_transmittance);
                 vec3 haze = clamp(Gamma(vec3(MID_GREY) + ToneMap(air_radiance, exposure)) * 2.0 - 1.0, 0.0, 1.0);
-                fragColor = vec4(haze * shade, shade);
+                fragColor = vec4(haze * shade * hazeStrength, shade);
             }
 """
     }

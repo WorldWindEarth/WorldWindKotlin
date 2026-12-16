@@ -96,7 +96,9 @@ class SkyProgram : AbstractAtmosphereProgram() {
                     float cameraAngle = dot(ray, samplePoint) / height;
                     float scatter = (startOffset + depth*(scaleFunc(lightAngle) - scaleFunc(cameraAngle)));
                     vec3 attenuate = exp(-scatter * (invWavelength * Kr4PI + Km4PI));
-                    frontColor += attenuate * (depth * scaledLength);
+                    /* The scale function knows no shadow of the globe, which leaves the air dark after the sunset */
+                    float sunlit = smoothstep(-0.15, 0.03, lightAngle);
+                    frontColor += attenuate * (depth * scaledLength * sunlit);
                     samplePoint += sampleRay;
                 }
 
@@ -119,6 +121,7 @@ class SkyProgram : AbstractAtmosphereProgram() {
             uniform vec3 lightDirection;        /* The direction vector to the light source */
             uniform float g;
             uniform float g2;
+            uniform float exposure;
 
             varying vec3 primaryColor;
             varying vec3 secondaryColor;
@@ -133,9 +136,13 @@ class SkyProgram : AbstractAtmosphereProgram() {
                 float miePhase = 1.5 * ((1.0 - g2) / (2.0 + g2)) * (1.0 + cos*cos) /
                     pow((1.0 + g) * (1.0 + g) - 2.0*g*onePlusCos, 1.5);
                 vec3 color = primaryColor + secondaryColor * miePhase;
+                /* Unmapped, the sky is white at the horizon and nearly black overhead */
+                color = vec3(1.0) - exp(-exposure * color);
                 /* Under a low sun the horizon is greenish with any number of samples, as a real sky never is */
-                color.g = min(color.g, max(color.r, color.b));
-                gl_FragColor = vec4(color * color.b, color.b);
+                color.g = min(color.g, 0.55 * (color.r + color.b));
+                /* A sky a third as bright as white already hides the stars, as daylight does */
+                float brightness = max(color.r, color.b);
+                gl_FragColor = vec4(color, max(brightness, smoothstep(0.0, 0.3, brightness)));
             }
         """.trimIndent()
     )

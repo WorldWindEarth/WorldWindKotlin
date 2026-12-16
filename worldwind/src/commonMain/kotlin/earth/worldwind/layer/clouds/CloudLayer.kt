@@ -28,7 +28,8 @@ import kotlin.time.TimeSource
  * come from the atmosphere's precomputed scattering tables, so they look right from the ground, from the air and
  * from space, and follow the light of [earth.worldwind.WorldWind.time].
  *
- * Add it after the atmosphere layer, and turn on that layer's `isPrecomputedScattering` so the sky matches. The
+ * Add it after the atmosphere layer. With that layer's `isPrecomputedScattering` the sky matches the clouds exactly;
+ * with the analytic atmosphere far clouds fade into its sky instead, and their shadows have no haze. The
  * clouds need 3D textures and rendering to half-float textures, as the tables do; without them, on a 2D globe and
  * until the tables are computed, nothing is drawn. Terrain, 3D Tiles, opaque polygons and opaque OSM buildings
  * hide the clouds behind them and are hidden by those in front; other shapes are drawn over all clouds.
@@ -126,8 +127,9 @@ open class CloudLayer : AbstractLayer("Clouds") {
         drawable.view.space = atmosphereSpace(rc, tables)
         drawable.view.lightDirection.copy(rc.lightDirection)
         if (rc.time == null) raiseLight(rc, drawable.view.lightDirection)
-        drawable.view.exposure = exposure
+        drawable.view.exposure = if (rc.isAnalyticAtmosphere) exposure * analyticLight(rc) else exposure
         drawable.nightBrightness = nightBrightness.coerceIn(0f, 1f)
+        drawable.isHazy = !rc.isAnalyticAtmosphere
         drawable.drift.copy(window.drift.matrix)
         drawable.bottom = (bottom / 1000).toFloat()
         drawable.top = (top / 1000).toFloat()
@@ -157,6 +159,12 @@ open class CloudLayer : AbstractLayer("Clouds") {
         else light.normalize().multiply(cos(lowest)).add(up.multiply(sin(lowest)))
     }
 
+    /** The analytic atmosphere brightens the ground with the altitude of the camera: clouds would be grey stains on it. */
+    private fun analyticLight(rc: RenderContext): Float {
+        val share = ((cameraAltitude(rc) - BRIGHT_FROM) / (BRIGHT_TO - BRIGHT_FROM)).coerceIn(0.0, 1.0)
+        return (1 + (SPACE_LIGHT - 1) * share * share * (3 - 2 * share)).toFloat()
+    }
+
     /** The wind in the window of [rc]. A new window starts with the clouds of the one drawn last. */
     private fun windowWind(rc: RenderContext): WindowWind {
         val key = rc.hashCode()
@@ -171,7 +179,7 @@ open class CloudLayer : AbstractLayer("Clouds") {
      * nearer, but have no edge sharp enough to show a step that small.
      */
     private fun redrawInWind(rc: RenderContext, window: WindowWind, speed: Double) {
-        val altitude = rc.globe.getAbsolutePosition(rc.camera.position, rc.camera.altitudeMode).altitude
+        val altitude = cameraAltitude(rc)
         val distance = maxOf(bottomAltitude - altitude, altitude - topAltitude, 0.0) * rc.globe.verticalExaggeration
         val wait = (rc.pixelSizeAtDistance(distance) * 0.5 / speed).seconds
         if (wait < SHORTEST_WAIT) return rc.requestRedraw()
@@ -185,6 +193,9 @@ open class CloudLayer : AbstractLayer("Clouds") {
             WorldWind.requestRedraw()
         }
     }
+
+    private fun cameraAltitude(rc: RenderContext) =
+        rc.globe.getAbsolutePosition(rc.camera.position, rc.camera.altitudeMode).altitude
 
     private fun atmosphereSpace(rc: RenderContext, tables: ScatteringTables) = rc.globe.ellipsoid.let {
         val space = atmosphereSpace
@@ -207,6 +218,11 @@ open class CloudLayer : AbstractLayer("Clouds") {
         private const val MAX_WINDOWS = 16
         /** The least height of the light above that horizon, radians: 20 degrees. */
         private const val LOWEST_LIGHT = PI / 9
+        /** Where the ground's light grows from and to, meters: the atmosphere layer's own fade altitudes by default. */
+        private const val BRIGHT_FROM = 15e3
+        private const val BRIGHT_TO = 400e3
+        /** How much more light clouds have from above that. */
+        private const val SPACE_LIGHT = 1.6
         /** Frames closer than this are drawn one after another: timed, they would come unevenly. */
         private val SHORTEST_WAIT = 30.milliseconds
     }

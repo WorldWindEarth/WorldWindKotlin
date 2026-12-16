@@ -34,6 +34,8 @@ internal class DrawableClouds private constructor() : Drawable {
     var extinction = 0f
     /** The least brightness of the clouds. */
     var nightBrightness = 0f
+    /** Whether the sky and the ground behind the clouds have the haze of the scattering tables. */
+    var isHazy = true
     var quality = CloudLayer.Quality.MEDIUM
     /** The pixels of the viewport along each axis that share one ray. */
     var downscale = 1
@@ -192,6 +194,7 @@ internal class DrawableClouds private constructor() : Drawable {
         program.loadInverseModelviewProjection(inverseMvpMatrix)
         program.loadShell(bottom, top)
         program.loadShape(coverage, extinction)
+        program.loadHaze(isHazy)
         dc.gl.vertexAttribPointer(0 /*vertexPoint*/, 2, GL_FLOAT, false, 0, 0)
     }
 

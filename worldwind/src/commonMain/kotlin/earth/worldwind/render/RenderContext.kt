@@ -87,6 +87,8 @@ open class RenderContext {
     /** Distance beyond which a tile is fully fogged and may be culled from assembly. */
     var fullFogDistance = Double.MAX_VALUE
     var atmosphereAltitude = 0.0
+    /** Whether the atmosphere drawn in this frame is the analytic one, not that of the precomputed scattering tables. */
+    internal var isAnalyticAtmosphere = false
     var viewingDistance = 0.0
     var pixelSize = 0.0
     var lookAtPosition: Position? = null
@@ -240,6 +242,7 @@ open class RenderContext {
         fogScreenSpaceErrorFactor = 0.0
         fullFogDistance = Double.MAX_VALUE
         atmosphereAltitude = 0.0
+        isAnalyticAtmosphere = false
         viewingDistance = 0.0
         pixelSize = 0.0
         lookAtPosition = null

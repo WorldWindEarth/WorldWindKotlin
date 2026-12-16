@@ -72,6 +72,8 @@ open class AtmosphereLayer: AbstractLayer("Atmosphere") {
             return
         }
 
+        rc.isAnalyticAtmosphere = true
+
         // Render the sky portion of the atmosphere.
         renderSky(rc)
 
