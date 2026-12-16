@@ -1,0 +1,473 @@
+<!DOCTYPE html>
+<html class="no-js" lang="en">
+<head>
+    <meta name="viewport" content="width=device-width, initial-scale=1" charset="UTF-8">
+    <title>StagedBitmapTexture</title>
+    <link href="../../../images/logo-icon.svg" rel="icon" type="image/svg">
+        <script>var pathToRoot = "../../../";</script>
+    <script>document.documentElement.classList.replace("no-js", "js");</script>
+    <script>const storage = localStorage.getItem("dokka-dark-mode")
+      if (storage == null) {
+        const osDarkSchemePreferred = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+        if (osDarkSchemePreferred === true) {
+          document.getElementsByTagName("html")[0].classList.add("theme-dark")
+        }
+      } else {
+        const savedDarkMode = JSON.parse(storage)
+        if (savedDarkMode === true) {
+          document.getElementsByTagName("html")[0].classList.add("theme-dark")
+        }
+      }
+    </script>
+<script type="text/javascript" src="../../../scripts/sourceset_dependencies.js" async="async"></script>
+<link href="../../../styles/style.css" rel="Stylesheet">
+<link href="../../../styles/main.css" rel="Stylesheet">
+<link href="../../../styles/prism.css" rel="Stylesheet">
+<link href="../../../styles/logo-styles.css" rel="Stylesheet">
+<link href="../../../ui-kit/ui-kit.min.css" rel="Stylesheet">
+<script type="text/javascript" src="../../../scripts/safe-local-storage_blocking.js"></script>
+<script type="text/javascript" src="../../../scripts/navigation-loader.js" async="async"></script>
+<script type="text/javascript" src="../../../scripts/platform-content-handler.js" async="async"></script>
+<script type="text/javascript" src="../../../scripts/main.js" defer="defer"></script>
+<script type="text/javascript" src="../../../scripts/prism.js" async="async"></script>
+<script type="text/javascript" src="../../../ui-kit/ui-kit.min.js" defer="defer"></script>
+</head>
+<body>
+<div class="root">
+    <header class="navigation theme-dark" id="navigation-wrapper" role="banner">
+            <a class="library-name--link" href="../../../index.html" tabindex="1">
+                    WorldWind Kotlin
+            </a>
+        <button class="navigation-controls--btn navigation-controls--btn_toc ui-kit_mobile-only" id="toc-toggle"
+                type="button">Toggle table of contents
+        </button>
+        <div class="navigation-controls--break ui-kit_mobile-only"></div>
+        <div class="library-version" id="library-version">
+2.2.1        </div>
+        <div class="navigation-controls">
+        <ul class="filter-section filter-section_loading" id="filter-section" aria-label="Target filter">
+                <button class="platform-tag platform-selector jvm-like" data-active="" aria-pressed="true"
+                        data-filter=":worldwind/androidMain">android</button>
+            <div class="dropdown filter-section--dropdown" data-role="dropdown" id="filter-section-dropdown">
+                <button class="button button_dropdown filter-section--dropdown-toggle" role="combobox"
+                        data-role="dropdown-toggle"
+                        aria-controls="platform-tags-listbox"
+                        aria-haspopup="listbox"
+                        aria-expanded="false"
+                        aria-label="Toggle source sets"
+                ></button>
+                <ul role="listbox" id="platform-tags-listbox" class="dropdown--list" data-role="dropdown-listbox" aria-label="Target filter">
+                    <div class="dropdown--header"><span>Target filter</span>
+                        <button class="button" data-role="dropdown-toggle" aria-label="Close target filter">
+                            <i class="ui-kit-icon ui-kit-icon_cross"></i>
+                        </button>
+                    </div>
+                        <li role="option" class="dropdown--option platform-selector-option jvm-like" tabindex="0">
+                            <label class="checkbox">
+                                <input type="checkbox" class="checkbox--input" id=":worldwind/androidMain"
+                                       data-filter=":worldwind/androidMain"/>
+                                <span class="checkbox--icon"></span>
+                                android
+                            </label>
+                        </li>
+                </ul>
+                <div class="dropdown--overlay"></div>
+            </div>
+        </ul>
+            <button class="navigation-controls--btn navigation-controls--btn_theme" id="theme-toggle-button"
+                    type="button">Switch theme
+            </button>
+            <div class="navigation-controls--btn navigation-controls--btn_search" id="searchBar" role="button">Search in
+                API
+            </div>
+        </div>
+    </header>
+    <div id="container">
+        <nav id="leftColumn" class="sidebar" data-item-type="SECTION" data-item-config='{"defaultSize": 280, "minSize": 200, "maxSize": 400}'>
+            <a class="toc--skip-link" href="#main">Skip to content</a>
+            <div class="dropdown theme-dark_mobile" data-role="dropdown" id="toc-dropdown">
+                <ul role="listbox" id="toc-listbox" class="dropdown--list dropdown--list_toc-list"
+                    data-role="dropdown-listbox" aria-label="Table of contents">
+                    <div class="dropdown--header">
+                            <span>
+                                    WorldWind Kotlin
+                            </span>
+                        <button class="button" data-role="dropdown-toggle" aria-label="Close table of contents">
+                            <i class="ui-kit-icon ui-kit-icon_cross"></i>
+                        </button>
+                    </div>
+                    <div class="sidebar--inner" id="sideMenu"></div>
+                </ul>
+                <div class="dropdown--overlay"></div>
+            </div>
+        </nav>
+        <div id="resizer" class="resizer" data-item-type="BAR"></div>
+        <div id="main" data-item-type="SECTION" role="main">
+<div class="main-content" data-page-type="classlike" id="content" pageIds="WorldWind Kotlin::earth.worldwind.render.image/StagedBitmapTexture///PointingToDeclaration//967790503">
+  <div class="breadcrumbs"><a href="../../../index.html">WorldWind Kotlin</a><span class="delimiter">/</span><a href="../index.html">earth.worldwind.render.image</a><span class="delimiter">/</span><span class="current">StagedBitmapTexture</span></div>
+  <div class="cover ">
+    <h1 class="cover"><span>Staged</span><wbr></wbr><span>Bitmap</span><wbr></wbr><span><span>Texture</span></span></h1>
+    <div class="platform-hinted  with-platform-tabs" data-platform-hinted="data-platform-hinted">
+      <div class="platform-bookmarks-row" data-toggle-list="data-toggle-list"><button class="platform-bookmark" data-filterable-current=":worldwind/androidMain" data-filterable-set=":worldwind/androidMain" data-active="" data-toggle=":worldwind/androidMain">android</button></div>
+<div class="content sourceset-dependent-content" data-active="" data-togglable=":worldwind/androidMain"><div class="symbol monospace"><span class="token keyword">class </span><a href="index.html">StagedBitmapTexture</a> : <span data-unresolved-link="earth.worldwind.render/Texture///PointingToDeclaration/">Texture</span></div><p class="paragraph">RGBA texture that uploads in several <span data-unresolved-link="earth.worldwind.render/GpuUpload///PointingToDeclaration/">GpuUpload</span> steps, so no frame pays for a whole large texture at once:</p><ol><li><p class="paragraph"><strong>Allocate:</strong> create the texture with no pixels and upload one texel. That forces the     driver to back it with GPU memory, which is the part that cannot be split: on Adreno,     7-11 ms for a 2048² texture in a fresh process and 10-30 ms under memory pressure.</p></li><li><p class="paragraph"><strong>Strips:</strong> <a href="-companion/-s-t-r-i-p_-r-o-w-s.html">STRIP_ROWS</a> rows per step, about 0.4 ms each for a 2048-wide texture on the     same tablet, against 12-64 ms for the whole texture in one <code class="lang-kotlin">glTexImage2D</code>.</p></li></ol><p class="paragraph"><a href="is-texture-created.html">isTextureCreated</a> stays false until the last strip lands, so nothing draws a partial texture. Memory is the same as a <a href="../-bitmap-texture/index.html">BitmapTexture</a>'s: the decoded <a href="https://developer.android.com/reference/kotlin/android/graphics/Bitmap.html">Bitmap</a> (native memory) is kept until the last strip, and each strip is copied out of it on the GL thread just before its upload and freed right after, so a waiting upload never holds a second copy.</p><p class="paragraph"><strong>Shared GL contexts.</strong> Windows that share a render resource cache share GL contexts, so two GL threads can see this texture. The first <span data-unresolved-link="earth.worldwind.draw/DrawContext///PointingToDeclaration/">DrawContext</span> to step it owns the upload until it ends (<a href="can-upload-step.html">canUploadStep</a> is false for the others), and steps never overlap <a href="release.html">release</a>, which any GL thread may run. The last strip is flushed so other contexts see a complete texture. An owner that makes no progress for <a href="-companion/-o-w-n-e-r_-s-t-a-l-l_-n-a-n-o-s.html">OWNER_STALL_NANOS</a> (its window paused, hidden or closed) loses the upload to the next context that steps it, so the texture never stays stuck. No mipmaps: 3D-tile textures never had any.</p></div>    </div>
+  </div>
+  <div class="tabbedcontent">
+    <div class="tabs-section" tabs-section="tabs-section"><button class="section-tab" data-active="" data-togglable="CONSTRUCTOR,TYPE,PROPERTY,FUNCTION">Members</button></div>
+    <div class="tabs-section-body">
+      <div data-togglable="TYPE">
+        <h2 class="tableheader">Types</h2>
+        <div class="table"><a data-name="-2070353151%2FClasslikes%2F967790503" anchor-label="Companion" id="-2070353151%2FClasslikes%2F967790503" data-filterable-set=":worldwind/androidMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":worldwind/androidMain" data-filterable-set=":worldwind/androidMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="-companion/index.html"><span><span>Companion</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-2070353151%2FClasslikes%2F967790503"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted  with-platform-tabs" data-platform-hinted="data-platform-hinted">
+                    <div class="platform-bookmarks-row" data-toggle-list="data-toggle-list"><button class="platform-bookmark" data-filterable-current=":worldwind/androidMain" data-filterable-set=":worldwind/androidMain" data-active="" data-toggle=":worldwind/androidMain">android</button></div>
+<div class="content sourceset-dependent-content" data-active="" data-togglable=":worldwind/androidMain"><div class="symbol monospace"><span class="token keyword">object </span><a href="-companion/index.html">Companion</a></div></div>                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div data-togglable="PROPERTY">
+        <h2 class="tableheader">Properties</h2>
+        <div class="table"><a data-name="-379487637%2FProperties%2F967790503" anchor-label="byteCount" id="-379487637%2FProperties%2F967790503" data-filterable-set=":worldwind/androidMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":worldwind/androidMain" data-filterable-set=":worldwind/androidMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="../../earth.worldwind.render.video/-media-surface-texture/index.html#-379487637%2FProperties%2F967790503"><span>byte</span><wbr></wbr><span><span>Count</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-379487637%2FProperties%2F967790503"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted  with-platform-tabs" data-platform-hinted="data-platform-hinted">
+                    <div class="platform-bookmarks-row" data-toggle-list="data-toggle-list"><button class="platform-bookmark" data-filterable-current=":worldwind/androidMain" data-filterable-set=":worldwind/androidMain" data-active="" data-toggle=":worldwind/androidMain">android</button></div>
+<div class="content sourceset-dependent-content" data-active="" data-togglable=":worldwind/androidMain"><div class="symbol monospace"><span class="token keyword">val </span><a href="../../earth.worldwind.render.video/-media-surface-texture/index.html#-379487637%2FProperties%2F967790503">byteCount</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a></div></div>                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1786147601%2FProperties%2F967790503" anchor-label="coordTransform" id="1786147601%2FProperties%2F967790503" data-filterable-set=":worldwind/androidMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":worldwind/androidMain" data-filterable-set=":worldwind/androidMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="../../earth.worldwind.render.video/-media-surface-texture/index.html#1786147601%2FProperties%2F967790503"><span>coord</span><wbr></wbr><span><span>Transform</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1786147601%2FProperties%2F967790503"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted  with-platform-tabs" data-platform-hinted="data-platform-hinted">
+                    <div class="platform-bookmarks-row" data-toggle-list="data-toggle-list"><button class="platform-bookmark" data-filterable-current=":worldwind/androidMain" data-filterable-set=":worldwind/androidMain" data-active="" data-toggle=":worldwind/androidMain">android</button></div>
+<div class="content sourceset-dependent-content" data-active="" data-togglable=":worldwind/androidMain"><div class="symbol monospace"><span class="token keyword">val </span><a href="../../earth.worldwind.render.video/-media-surface-texture/index.html#1786147601%2FProperties%2F967790503">coordTransform</a><span class="token operator">: </span><span data-unresolved-link="earth.worldwind.geom/Matrix3///PointingToDeclaration/">Matrix3</span></div></div>                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1816048316%2FProperties%2F967790503" anchor-label="generateMipmaps" id="1816048316%2FProperties%2F967790503" data-filterable-set=":worldwind/androidMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":worldwind/androidMain" data-filterable-set=":worldwind/androidMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="../../earth.worldwind.render.video/-media-surface-texture/index.html#1816048316%2FProperties%2F967790503"><span>generate</span><wbr></wbr><span><span>Mipmaps</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1816048316%2FProperties%2F967790503"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted  with-platform-tabs" data-platform-hinted="data-platform-hinted">
+                    <div class="platform-bookmarks-row" data-toggle-list="data-toggle-list"><button class="platform-bookmark" data-filterable-current=":worldwind/androidMain" data-filterable-set=":worldwind/androidMain" data-active="" data-toggle=":worldwind/androidMain">android</button></div>
+<div class="content sourceset-dependent-content" data-active="" data-togglable=":worldwind/androidMain"><div class="symbol monospace"><span class="token keyword">var </span><a href="../../earth.worldwind.render.video/-media-surface-texture/index.html#1816048316%2FProperties%2F967790503">generateMipmaps</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-boolean/index.html">Boolean</a></div><div class="brief "><p class="paragraph">Caller opt-out for mipmap generation.</p></div></div>                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1512077599%2FProperties%2F967790503" anchor-label="height" id="-1512077599%2FProperties%2F967790503" data-filterable-set=":worldwind/androidMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":worldwind/androidMain" data-filterable-set=":worldwind/androidMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="../../earth.worldwind.render.video/-media-surface-texture/index.html#-1512077599%2FProperties%2F967790503"><span><span>height</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1512077599%2FProperties%2F967790503"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted  with-platform-tabs" data-platform-hinted="data-platform-hinted">
+                    <div class="platform-bookmarks-row" data-toggle-list="data-toggle-list"><button class="platform-bookmark" data-filterable-current=":worldwind/androidMain" data-filterable-set=":worldwind/androidMain" data-active="" data-toggle=":worldwind/androidMain">android</button></div>
+<div class="content sourceset-dependent-content" data-active="" data-togglable=":worldwind/androidMain"><div class="symbol monospace"><span class="token keyword">val </span><a href="../../earth.worldwind.render.video/-media-surface-texture/index.html#-1512077599%2FProperties%2F967790503">height</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a></div></div>                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1192630761%2FProperties%2F967790503" anchor-label="isTextureCreated" id="1192630761%2FProperties%2F967790503" data-filterable-set=":worldwind/androidMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":worldwind/androidMain" data-filterable-set=":worldwind/androidMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="is-texture-created.html"><span>is</span><wbr></wbr><span>Texture</span><wbr></wbr><span><span>Created</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1192630761%2FProperties%2F967790503"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted  with-platform-tabs" data-platform-hinted="data-platform-hinted">
+                    <div class="platform-bookmarks-row" data-toggle-list="data-toggle-list"><button class="platform-bookmark" data-filterable-current=":worldwind/androidMain" data-filterable-set=":worldwind/androidMain" data-active="" data-toggle=":worldwind/androidMain">android</button></div>
+<div class="content sourceset-dependent-content" data-active="" data-togglable=":worldwind/androidMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">override </span><span class="token keyword">val </span><a href="is-texture-created.html">isTextureCreated</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-boolean/index.html">Boolean</a></div><div class="brief "><p class="paragraph">True once the GL texture object exists — a subsequent <a href="../-bitmap-texture/index.html#-2125693765%2FFunctions%2F967790503">bindTexture</a> is a plain bind with no image upload. Written on the GL thread; readers on the render thread see the transition via the per-frame handoff, and a stale <code class="lang-kotlin">false</code> merely defers work one frame.</p></div></div>                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="86654332%2FProperties%2F967790503" anchor-label="isUploadComplete" id="86654332%2FProperties%2F967790503" data-filterable-set=":worldwind/androidMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":worldwind/androidMain" data-filterable-set=":worldwind/androidMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="is-upload-complete.html"><span>is</span><wbr></wbr><span>Upload</span><wbr></wbr><span><span>Complete</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="86654332%2FProperties%2F967790503"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted  with-platform-tabs" data-platform-hinted="data-platform-hinted">
+                    <div class="platform-bookmarks-row" data-toggle-list="data-toggle-list"><button class="platform-bookmark" data-filterable-current=":worldwind/androidMain" data-filterable-set=":worldwind/androidMain" data-active="" data-toggle=":worldwind/androidMain">android</button></div>
+<div class="content sourceset-dependent-content" data-active="" data-togglable=":worldwind/androidMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">override </span><span class="token keyword">val </span><a href="is-upload-complete.html">isUploadComplete</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-boolean/index.html">Boolean</a></div><div class="brief "><p class="paragraph">Done, failed or released: nothing left to upload.</p></div></div>                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="64040000%2FProperties%2F967790503" anchor-label="isUploadFailed" id="64040000%2FProperties%2F967790503" data-filterable-set=":worldwind/androidMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":worldwind/androidMain" data-filterable-set=":worldwind/androidMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="../../earth.worldwind.render.video/-media-surface-texture/index.html#64040000%2FProperties%2F967790503"><span>is</span><wbr></wbr><span>Upload</span><wbr></wbr><span><span>Failed</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="64040000%2FProperties%2F967790503"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted  with-platform-tabs" data-platform-hinted="data-platform-hinted">
+                    <div class="platform-bookmarks-row" data-toggle-list="data-toggle-list"><button class="platform-bookmark" data-filterable-current=":worldwind/androidMain" data-filterable-set=":worldwind/androidMain" data-active="" data-toggle=":worldwind/androidMain">android</button></div>
+<div class="content sourceset-dependent-content" data-active="" data-togglable=":worldwind/androidMain"><div class="symbol monospace"><span class="token keyword">var </span><a href="../../earth.worldwind.render.video/-media-surface-texture/index.html#64040000%2FProperties%2F967790503">isUploadFailed</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-boolean/index.html">Boolean</a></div><div class="brief "><p class="paragraph">True once an upload of this texture failed; it is not attempted again, and binding it draws nothing.</p></div></div>                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1181487333%2FProperties%2F967790503" anchor-label="nextUploadStepKey" id="-1181487333%2FProperties%2F967790503" data-filterable-set=":worldwind/androidMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":worldwind/androidMain" data-filterable-set=":worldwind/androidMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="next-upload-step-key.html"><span>next</span><wbr></wbr><span>Upload</span><wbr></wbr><span>Step</span><wbr></wbr><span><span>Key</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1181487333%2FProperties%2F967790503"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted  with-platform-tabs" data-platform-hinted="data-platform-hinted">
+                    <div class="platform-bookmarks-row" data-toggle-list="data-toggle-list"><button class="platform-bookmark" data-filterable-current=":worldwind/androidMain" data-filterable-set=":worldwind/androidMain" data-active="" data-toggle=":worldwind/androidMain">android</button></div>
+<div class="content sourceset-dependent-content" data-active="" data-togglable=":worldwind/androidMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">override </span><span class="token keyword">val </span><a href="next-upload-step-key.html">nextUploadStepKey</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-long/index.html">Long</a></div><div class="brief "><p class="paragraph">Groups steps that cost about the same, so the scheduler can predict the next step's time from the times it measured for earlier steps in the group. Build it with <span data-unresolved-link="earth.worldwind.render/GpuUpload.Companion/uploadStepKey/#kotlin.Int#kotlin.Int#kotlin.Int#kotlin.Int/PointingToDeclaration/">uploadStepKey</span>. Only time is ever predicted or budgeted; the key just tells apart steps whose times differ, such as allocating a 2048² texture and a 256² one.</p></div></div>                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1710363063%2FProperties%2F967790503" anchor-label="target" id="1710363063%2FProperties%2F967790503" data-filterable-set=":worldwind/androidMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":worldwind/androidMain" data-filterable-set=":worldwind/androidMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="../../earth.worldwind.render.video/-media-surface-texture/index.html#1710363063%2FProperties%2F967790503"><span><span>target</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1710363063%2FProperties%2F967790503"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted  with-platform-tabs" data-platform-hinted="data-platform-hinted">
+                    <div class="platform-bookmarks-row" data-toggle-list="data-toggle-list"><button class="platform-bookmark" data-filterable-current=":worldwind/androidMain" data-filterable-set=":worldwind/androidMain" data-active="" data-toggle=":worldwind/androidMain">android</button></div>
+<div class="content sourceset-dependent-content" data-active="" data-togglable=":worldwind/androidMain"><div class="symbol monospace"><span class="token keyword">val </span><a href="../../earth.worldwind.render.video/-media-surface-texture/index.html#1710363063%2FProperties%2F967790503">target</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a></div></div>                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="267926764%2FProperties%2F967790503" anchor-label="width" id="267926764%2FProperties%2F967790503" data-filterable-set=":worldwind/androidMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":worldwind/androidMain" data-filterable-set=":worldwind/androidMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="../../earth.worldwind.render.video/-media-surface-texture/index.html#267926764%2FProperties%2F967790503"><span><span>width</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="267926764%2FProperties%2F967790503"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted  with-platform-tabs" data-platform-hinted="data-platform-hinted">
+                    <div class="platform-bookmarks-row" data-toggle-list="data-toggle-list"><button class="platform-bookmark" data-filterable-current=":worldwind/androidMain" data-filterable-set=":worldwind/androidMain" data-active="" data-toggle=":worldwind/androidMain">android</button></div>
+<div class="content sourceset-dependent-content" data-active="" data-togglable=":worldwind/androidMain"><div class="symbol monospace"><span class="token keyword">val </span><a href="../../earth.worldwind.render.video/-media-surface-texture/index.html#267926764%2FProperties%2F967790503">width</a><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a></div></div>                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div data-togglable="FUNCTION">
+        <h2 class="tableheader">Functions</h2>
+        <div class="table"><a data-name="-1819334909%2FFunctions%2F967790503" anchor-label="bindTexture" id="-1819334909%2FFunctions%2F967790503" data-filterable-set=":worldwind/androidMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":worldwind/androidMain" data-filterable-set=":worldwind/androidMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="bind-texture.html"><span>bind</span><wbr></wbr><span><span>Texture</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1819334909%2FFunctions%2F967790503"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted  with-platform-tabs" data-platform-hinted="data-platform-hinted">
+                    <div class="platform-bookmarks-row" data-toggle-list="data-toggle-list"><button class="platform-bookmark" data-filterable-current=":worldwind/androidMain" data-filterable-set=":worldwind/androidMain" data-active="" data-toggle=":worldwind/androidMain">android</button></div>
+<div class="content sourceset-dependent-content" data-active="" data-togglable=":worldwind/androidMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">override </span><span class="token keyword">fun </span><a href="bind-texture.html"><span class="token function">bindTexture</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">dc<span class="token operator">: </span><span data-unresolved-link="earth.worldwind.draw/DrawContext///PointingToDeclaration/">DrawContext</span></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-boolean/index.html">Boolean</a></div></div>                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1322131868%2FFunctions%2F967790503" anchor-label="canUploadStep" id="-1322131868%2FFunctions%2F967790503" data-filterable-set=":worldwind/androidMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":worldwind/androidMain" data-filterable-set=":worldwind/androidMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="can-upload-step.html"><span>can</span><wbr></wbr><span>Upload</span><wbr></wbr><span><span>Step</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1322131868%2FFunctions%2F967790503"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted  with-platform-tabs" data-platform-hinted="data-platform-hinted">
+                    <div class="platform-bookmarks-row" data-toggle-list="data-toggle-list"><button class="platform-bookmark" data-filterable-current=":worldwind/androidMain" data-filterable-set=":worldwind/androidMain" data-active="" data-toggle=":worldwind/androidMain">android</button></div>
+<div class="content sourceset-dependent-content" data-active="" data-togglable=":worldwind/androidMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">override </span><span class="token keyword">fun </span><a href="can-upload-step.html"><span class="token function">canUploadStep</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">dc<span class="token operator">: </span><span data-unresolved-link="earth.worldwind.draw/DrawContext///PointingToDeclaration/">DrawContext</span></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-boolean/index.html">Boolean</a></div><div class="brief "><p class="paragraph">Whether <a href="../../earth.worldwind.render.video/-media-surface-texture/index.html#-845842198%2FFunctions%2F967790503">dc</a>'s GL thread may run the next step now. False while another GL context that shares this resource is in the middle of uploading it: the scheduler then skips it this frame, without running or timing a step.</p></div></div>                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="650741784%2FFunctions%2F967790503" anchor-label="getTexParameter" id="650741784%2FFunctions%2F967790503" data-filterable-set=":worldwind/androidMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":worldwind/androidMain" data-filterable-set=":worldwind/androidMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="../../earth.worldwind.render.video/-media-surface-texture/index.html#650741784%2FFunctions%2F967790503"><span>get</span><wbr></wbr><span>Tex</span><wbr></wbr><span><span>Parameter</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="650741784%2FFunctions%2F967790503"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted  with-platform-tabs" data-platform-hinted="data-platform-hinted">
+                    <div class="platform-bookmarks-row" data-toggle-list="data-toggle-list"><button class="platform-bookmark" data-filterable-current=":worldwind/androidMain" data-filterable-set=":worldwind/androidMain" data-active="" data-toggle=":worldwind/androidMain">android</button></div>
+<div class="content sourceset-dependent-content" data-active="" data-togglable=":worldwind/androidMain"><div class="symbol monospace"><span class="token keyword">fun </span><a href="../../earth.worldwind.render.video/-media-surface-texture/index.html#650741784%2FFunctions%2F967790503"><span class="token function">getTexParameter</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">name<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a></div></div>                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1857398015%2FFunctions%2F967790503" anchor-label="getTextureName" id="1857398015%2FFunctions%2F967790503" data-filterable-set=":worldwind/androidMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":worldwind/androidMain" data-filterable-set=":worldwind/androidMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="../../earth.worldwind.render.video/-media-surface-texture/index.html#1857398015%2FFunctions%2F967790503"><span>get</span><wbr></wbr><span>Texture</span><wbr></wbr><span><span>Name</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1857398015%2FFunctions%2F967790503"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted  with-platform-tabs" data-platform-hinted="data-platform-hinted">
+                    <div class="platform-bookmarks-row" data-toggle-list="data-toggle-list"><button class="platform-bookmark" data-filterable-current=":worldwind/androidMain" data-filterable-set=":worldwind/androidMain" data-active="" data-toggle=":worldwind/androidMain">android</button></div>
+<div class="content sourceset-dependent-content" data-active="" data-togglable=":worldwind/androidMain"><div class="symbol monospace"><span class="token keyword">fun </span><a href="../../earth.worldwind.render.video/-media-surface-texture/index.html#1857398015%2FFunctions%2F967790503"><span class="token function">getTextureName</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">dc<span class="token operator">: </span><span data-unresolved-link="earth.worldwind.draw/DrawContext///PointingToDeclaration/">DrawContext</span></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="../../earth.worldwind.util.kgl/-kgl-texture/index.html">KglTexture</a></div></div>                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-489645725%2FFunctions%2F967790503" anchor-label="onUploadFailed" id="-489645725%2FFunctions%2F967790503" data-filterable-set=":worldwind/androidMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":worldwind/androidMain" data-filterable-set=":worldwind/androidMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="on-upload-failed.html"><span>on</span><wbr></wbr><span>Upload</span><wbr></wbr><span><span>Failed</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-489645725%2FFunctions%2F967790503"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted  with-platform-tabs" data-platform-hinted="data-platform-hinted">
+                    <div class="platform-bookmarks-row" data-toggle-list="data-toggle-list"><button class="platform-bookmark" data-filterable-current=":worldwind/androidMain" data-filterable-set=":worldwind/androidMain" data-active="" data-toggle=":worldwind/androidMain">android</button></div>
+<div class="content sourceset-dependent-content" data-active="" data-togglable=":worldwind/androidMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">override </span><span class="token keyword">fun </span><a href="on-upload-failed.html"><span class="token function">onUploadFailed</span></a><span class="token punctuation">(</span><span class="token punctuation">)</span></div><div class="brief "><p class="paragraph">Called on the GL thread when a step threw. The upload must then report <span data-unresolved-link="earth.worldwind.render/GpuUpload/isUploadComplete/#/PointingToDeclaration/">isUploadComplete</span>, so it is neither retried every frame nor kept pending.</p></div></div>                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="-1282208838%2FFunctions%2F967790503" anchor-label="release" id="-1282208838%2FFunctions%2F967790503" data-filterable-set=":worldwind/androidMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":worldwind/androidMain" data-filterable-set=":worldwind/androidMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="release.html"><span><span>release</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="-1282208838%2FFunctions%2F967790503"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted  with-platform-tabs" data-platform-hinted="data-platform-hinted">
+                    <div class="platform-bookmarks-row" data-toggle-list="data-toggle-list"><button class="platform-bookmark" data-filterable-current=":worldwind/androidMain" data-filterable-set=":worldwind/androidMain" data-active="" data-toggle=":worldwind/androidMain">android</button></div>
+<div class="content sourceset-dependent-content" data-active="" data-togglable=":worldwind/androidMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">override </span><span class="token keyword">fun </span><a href="release.html"><span class="token function">release</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">dc<span class="token operator">: </span><span data-unresolved-link="earth.worldwind.draw/DrawContext///PointingToDeclaration/">DrawContext</span></span></span><span class="token punctuation">)</span></div><div class="brief "><p class="paragraph">Frees any resources associated with this instance. After this method returns the rendering resource is invalid, and any associated GL object is deleted.</p></div></div>                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="733551697%2FFunctions%2F967790503" anchor-label="setTexParameter" id="733551697%2FFunctions%2F967790503" data-filterable-set=":worldwind/androidMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":worldwind/androidMain" data-filterable-set=":worldwind/androidMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="../../earth.worldwind.render.video/-media-surface-texture/index.html#733551697%2FFunctions%2F967790503"><span>set</span><wbr></wbr><span>Tex</span><wbr></wbr><span><span>Parameter</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="733551697%2FFunctions%2F967790503"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted  with-platform-tabs" data-platform-hinted="data-platform-hinted">
+                    <div class="platform-bookmarks-row" data-toggle-list="data-toggle-list"><button class="platform-bookmark" data-filterable-current=":worldwind/androidMain" data-filterable-set=":worldwind/androidMain" data-active="" data-toggle=":worldwind/androidMain">android</button></div>
+<div class="content sourceset-dependent-content" data-active="" data-togglable=":worldwind/androidMain"><div class="symbol monospace"><span class="token keyword">fun </span><a href="../../earth.worldwind.render.video/-media-surface-texture/index.html#733551697%2FFunctions%2F967790503"><span class="token function">setTexParameter</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">name<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a><span class="token punctuation">, </span></span><span class="parameter ">param<span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-int/index.html">Int</a></span></span><span class="token punctuation">)</span></div></div>                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+<a data-name="1173039738%2FFunctions%2F967790503" anchor-label="uploadStep" id="1173039738%2FFunctions%2F967790503" data-filterable-set=":worldwind/androidMain"></a>
+          <div class="table-row table-row_content" data-filterable-current=":worldwind/androidMain" data-filterable-set=":worldwind/androidMain">
+            <div class="main-subrow keyValue ">
+              <div class=""><span class="inline-flex">
+                  <div><a href="upload-step.html"><span>upload</span><wbr></wbr><span><span>Step</span></span></a></div>
+<span class="anchor-wrapper"><span class="anchor-icon" pointing-to="1173039738%2FFunctions%2F967790503"></span>
+                    <div class="copy-popup-wrapper "><span class="copy-popup-icon"></span><span>Link copied to clipboard</span></div>
+                  </span></span></div>
+              <div>
+                <div class="title">
+                  <div class="platform-hinted  with-platform-tabs" data-platform-hinted="data-platform-hinted">
+                    <div class="platform-bookmarks-row" data-toggle-list="data-toggle-list"><button class="platform-bookmark" data-filterable-current=":worldwind/androidMain" data-filterable-set=":worldwind/androidMain" data-active="" data-toggle=":worldwind/androidMain">android</button></div>
+<div class="content sourceset-dependent-content" data-active="" data-togglable=":worldwind/androidMain"><div class="symbol monospace"><span class="token keyword">open </span><span class="token keyword">override </span><span class="token keyword">fun </span><a href="upload-step.html"><span class="token function">uploadStep</span></a><span class="token punctuation">(</span><span class="parameters "><span class="parameter ">dc<span class="token operator">: </span><span data-unresolved-link="earth.worldwind.draw/DrawContext///PointingToDeclaration/">DrawContext</span></span></span><span class="token punctuation">)</span><span class="token operator">: </span><a href="https://kotlinlang.org/api/core/kotlin-stdlib/kotlin/-boolean/index.html">Boolean</a></div><div class="brief "><p class="paragraph">One step: creates the texture as its first bind would.</p></div></div>                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+    <div class="footer">
+        <div class="footer--container">
+            <a href="#content" id="go-to-top-link" class="footer--button footer--button_go-to-top"></a>
+            <div class="footer--content">
+                <div>
+                    <span>Generated by </span>
+                    <a class="footer--link footer--link_external" href="https://github.com/Kotlin/dokka">
+                        Dokka
+                    </a>
+                    <div>(c) WorldWind Earth</div>
+                </div>
+            </div>
+        </div>
+    </div>
+        </div>
+    </div>
+</div>
+</body>
+</html>
