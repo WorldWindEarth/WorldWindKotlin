@@ -198,7 +198,7 @@ class GltfScene internal constructor(
         }
 
         val drawableCount = rc.drawableCount
-        rc.offerShapeDrawable(drawable, distanceSq)
+        drawable.offer(rc, distanceSq)
         if (rc.isPickMode && rc.drawableCount != drawableCount) {
             rc.offerPickedObject(PickedObject.fromRenderable(pickedObjectId, this, rc.currentLayer))
         }
