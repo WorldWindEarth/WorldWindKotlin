@@ -2,6 +2,7 @@ package earth.worldwind.render.oit
 
 import earth.worldwind.draw.DrawContext
 import earth.worldwind.draw.DrawableOitPass
+import earth.worldwind.render.program.BasicShaderProgram
 import earth.worldwind.render.program.OitCompositeProgram
 import earth.worldwind.util.BasicPool
 import earth.worldwind.util.kgl.*
@@ -38,5 +39,19 @@ class OitPassDrawTest {
 
         verify { gl.drawArrays(GL_TRIANGLE_STRIP, 0, 4) } // the composite ran
         assertEquals(-1L, dc.lastShadowTextureBindStamp)
+    }
+
+    @Test
+    fun aSharedOitProgramLoadsEachWindowsDepthTermsAtTheSameStamp() {
+        val variant = checkNotNull(BasicShaderProgram().oitVariant)
+        val first = DrawContext(gl).apply { oitStamp = 1L; oitDepthParams[3] = 0.5f }
+        val second = DrawContext(gl).apply { oitStamp = 1L; oitDepthParams[3] = 0.25f }
+
+        variant.useProgram(first)
+        variant.useProgram(second)
+        variant.useProgram(second)
+
+        verify(exactly = 1) { gl.uniform4f(depthLocation, 0f, 0f, 0f, 0.5f) }
+        verify(exactly = 1) { gl.uniform4f(depthLocation, 0f, 0f, 0f, 0.25f) }
     }
 }
