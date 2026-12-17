@@ -225,7 +225,6 @@ open class DrawContext(val gl: Kgl) {
     private var pickFramebufferCache: Framebuffer? = null
     private var pickDepthReadbackFramebufferCache: Framebuffer? = null
     private var scratchFramebufferCache: Framebuffer? = null
-    private var atlasCopyFramebufferCache: Framebuffer? = null
     private var sightlineDepthCubeTextureCache: Texture? = null
     private var sightlineScratchDepthTextureCache: Texture? = null
     private var nullShadowDepthTextureCache: Texture? = null
