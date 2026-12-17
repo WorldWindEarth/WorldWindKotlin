@@ -40,6 +40,11 @@ abstract class AbstractShaderProgram: RenderResource {
         private set
     private var oitDepthLocation = KglUniformLocation.NONE
     private var oitDepthStamp = -1L
+    /**
+     * [DrawContext.oitStampOwner] of the context [oitDepthStamp] counts in: windows sharing a resource cache share this
+     * program, and each counts its stamps from 0. The owner, not the context, so a closed window's context is not kept.
+     */
+    private var oitDepthOwner: Any? = null
     private var oitVariantCache: AbstractShaderProgram? = null
 
     override fun release(dc: DrawContext) {
@@ -90,8 +95,9 @@ abstract class AbstractShaderProgram: RenderResource {
         }
         if (!program.isValid()) return false
         dc.useProgram(program)
-        if (isOitVariant && oitDepthStamp != dc.oitStamp) {
+        if (isOitVariant && (oitDepthStamp != dc.oitStamp || oitDepthOwner !== dc.oitStampOwner)) {
             oitDepthStamp = dc.oitStamp
+            oitDepthOwner = dc.oitStampOwner
             val p = dc.oitDepthParams
             dc.gl.uniform4f(oitDepthLocation, p[0], p[1], p[2], p[3])
         }

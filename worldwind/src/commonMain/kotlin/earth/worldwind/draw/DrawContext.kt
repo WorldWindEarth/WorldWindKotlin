@@ -209,6 +209,8 @@ open class DrawContext(val gl: Kgl) {
     internal val oitDepthParams = FloatArray(4)
     /** Advances on each frame that draws an OIT pass, so OIT programs upload [oitDepthParams] once per frame. */
     internal var oitStamp = 0L
+    /** Tells this context's [oitStamp] values from another's, in programs shared through a resource cache. */
+    internal val oitStampOwner = Any()
     internal val oitTargets = OitTargets()
     /**
      * What the current GL context can do: set when the context is set up, and lowered on the GL thread when a feature
