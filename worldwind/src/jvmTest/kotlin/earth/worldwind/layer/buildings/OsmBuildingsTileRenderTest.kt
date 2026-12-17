@@ -2,7 +2,9 @@ package earth.worldwind.layer.buildings
 
 import earth.worldwind.WorldWind
 import earth.worldwind.draw.Drawable
+import earth.worldwind.draw.DrawableOitPass
 import earth.worldwind.draw.DrawableShape
+import earth.worldwind.draw.GlCapabilities
 import earth.worldwind.frame.Frame
 import earth.worldwind.geom.Angle.Companion.degrees
 import earth.worldwind.geom.Position
@@ -53,5 +55,28 @@ class OsmBuildingsTileRenderTest {
         attributes.isDepthTest = false
 
         assertFalse(isDrawnBeforeTheSky())
+    }
+
+    @Test
+    fun withTheTransparencyPassTheOpaqueBuildingsOfAMixedTileAreStillDrawnBeforeTheSky() {
+        val corners = listOf(0.0 to 0.02, 0.0 to 0.03, 0.01 to 0.03, 0.01 to 0.02)
+        val translucent = OsmBuilding(
+            "2", corners.map { (lat, lon) -> Position.fromDegrees(lat, lon, 0.0) }, height = 100.0,
+            tags = mapOf("building:colour" to "#00ff0080")
+        )
+        layer.clearRenderables()
+        layer.addRenderable(OsmBuildingsTile(listOf(OsmBuilding("1", listOf(
+            Position.fromDegrees(0.0, 0.0, 0.0), Position.fromDegrees(0.0, 0.01, 0.0),
+            Position.fromDegrees(0.01, 0.01, 0.0), Position.fromDegrees(0.01, 0.0, 0.0)
+        ), height = 100.0), translucent), attributes, useOsmColors = true))
+        engine.isOitEnabled = true
+        engine.applyCapabilities(GlCapabilities(isOitSupported = true))
+
+        val queue = checkNotNull(Frame().also { engine.renderFrame(it) }.drawableQueue)
+        val drawables = generateSequence<Drawable> { queue.pollDrawable() }.toList()
+        val opaque = drawables.indexOfFirst { it is DrawableShape }
+        assertTrue(opaque >= 0)
+        assertTrue(opaque < drawables.indexOfFirst { it is DrawableSkyAtmosphere })
+        assertEquals(1, drawables.filterIsInstance<DrawableOitPass>().single().children.count)
     }
 }
