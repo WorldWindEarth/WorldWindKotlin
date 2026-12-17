@@ -138,6 +138,8 @@ internal class DrawableOitPass private constructor() : Drawable {
             dc.activeTextureUnit(GL_TEXTURE1)
             dc.defaultTexture.bindTexture(dc)
             dc.activeTextureUnit(GL_TEXTURE0)
+            // Unit 1 held a shadow cascade, bound once a frame: drawables after the pass bind the cascades again.
+            dc.lastShadowTextureBindStamp = -1L
         }
     }
 }
