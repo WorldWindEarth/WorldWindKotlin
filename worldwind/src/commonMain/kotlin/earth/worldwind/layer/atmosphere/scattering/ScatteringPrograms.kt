@@ -107,7 +107,13 @@ internal class ScatteringSkyProgram(parameters: AtmosphereParameters) : Scatteri
                 float r = length(camera);
                 vec3 up = camera / r;
                 float mu = dot(up, ray);
-                float horizon = HorizonCosine(r) + HORIZON_MARGIN;
+                // From above the atmosphere the margin stays as many kilometers high as it is from its top: as the same
+                // angle it grows with the distance until it lifts every ray over the atmosphere.
+                float margin = HORIZON_MARGIN;
+                if (r > TOP_RADIUS) {
+                    margin *= TOP_RADIUS * TOP_RADIUS * HorizonCosine(TOP_RADIUS) / (r * r * HorizonCosine(r));
+                }
+                float horizon = HorizonCosine(r) + margin;
                 vec3 side = ray - up * mu;
                 if (mu >= horizon || dot(side, side) < 1.0e-12) return ray;
                 return up * horizon + normalize(side) * sqrt(1.0 - horizon * horizon);
