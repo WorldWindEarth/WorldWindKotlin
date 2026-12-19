@@ -67,7 +67,10 @@ internal class CloudShadowProgram(parameters: AtmosphereParameters) : CloudProgr
                 vec3 point = cameraPoint + place;
                 float start = 0.0;
                 float end = 0.0;
-                if (!ShellSegment(point, Altitude(place), sunDirection, start, end)) discard;
+                vec2 gap;
+                if (!ShellSegment(point, Altitude(place), sunDirection, start, end, gap)) discard;
+                // From a mountain among the clouds, only those before the sun's ray dips under their bases.
+                if (gap.y > gap.x) end = gap.x;
 
                 // A low sun shines a long way through the shell, which takes more steps and more of the weather.
                 float spans = clamp(ceil((end - start) / WEATHER_SPAN), 1.0, MAX_SPANS);

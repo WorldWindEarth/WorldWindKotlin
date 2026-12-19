@@ -516,7 +516,8 @@ internal object ScatteringGlsl {
             vec3 single_mie_scattering;
             vec3 scattering;
             // The tables are too coarse for a ray that grazes the ground: the reference's fix takes one ray under
-            // the horizon and one over it, and goes from one to the other across the horizon.
+            // the horizon and one over it, and goes from one to the other across the horizon. So does the
+            // transmittance, or what is seen along that ray is a line brighter than what is over and under it.
             float mu_horizon = HorizonCosine(r);
             if (abs(mu - mu_horizon) < HORIZON_MARGIN) {
                 vec3 single_mie_scattering_above;
@@ -527,6 +528,9 @@ internal object ScatteringGlsl {
                     transmittance_texture, scattering_texture, r, mu_horizon - HORIZON_MARGIN, mu_s, nu, d,
                     single_mie_scattering);
                 float above = (mu - mu_horizon + HORIZON_MARGIN) / (2.0 * HORIZON_MARGIN);
+                transmittance = mix(
+                    GetTransmittance(transmittance_texture, r, mu_horizon - HORIZON_MARGIN, d, true),
+                    GetTransmittance(transmittance_texture, r, mu_horizon + HORIZON_MARGIN, d, false), above);
                 scattering = mix(scattering, scattering_above, above);
                 single_mie_scattering = mix(single_mie_scattering, single_mie_scattering_above, above);
             } else {

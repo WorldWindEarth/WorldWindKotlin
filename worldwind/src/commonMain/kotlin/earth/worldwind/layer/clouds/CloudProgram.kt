@@ -179,6 +179,10 @@ internal open class CloudProgram(parameters: AtmosphereParameters, main: String 
             // The first slice of a cloud as a share of a step in it, and how much longer each next one is.
             const float FIRST_SLICE = 0.8;
             const float SLICE_GROWTH = 2.0;
+            // What the air lets through of the light of the farthest clouds that are still drawn, and of those drawn
+            // whole. Clouds on the horizon are a few rays each, blotches of the red light the air leaves them: they go
+            // into its haze.
+            const vec2 HAZE_FADE = vec2(0.05, 0.25);
             const float GAMMA = 2.2;
             const float GROUND_COLOR = 0.35;
             const float NOISE_TEXELS = ${CloudNoise.SIZE}.0;
@@ -343,9 +347,11 @@ internal open class CloudProgram(parameters: AtmosphereParameters, main: String 
                 return scattering;
             }
 
-            // The part of a ray among the clouds that is nearest to its start, a point at this altitude: false when there is
-            // none.
-            bool ShellSegment(vec3 camera, float altitude, vec3 direction, out float start, out float end) {
+            // The part of a ray among the clouds, from a point at this altitude: false when there is none. A ray from
+            // above the clouds' bases that dips under them and misses the ground comes up among the clouds again:
+            // gap is the way under the bases, from its start to its end, and empty for any other ray.
+            bool ShellSegment(vec3 camera, float altitude, vec3 direction, out float start, out float end, out vec2 gap) {
+                gap = vec2(0.0);
                 float bottom = BOTTOM_RADIUS + mix(shell.x, shell.y, LOWEST_CLOUD);
                 float top = BOTTOM_RADIUS + mix(shell.x, shell.y, HIGHEST_CLOUD);
                 float r = length(camera);
@@ -366,11 +372,15 @@ internal open class CloudProgram(parameters: AtmosphereParameters, main: String 
                     end = -b + sqrt(outer);
                 } else if (r <= top) {
                     start = 0.0;
-                    end = (b < 0.0 && inner >= 0.0) ? -b - sqrt(inner) : -b + sqrt(outer);
+                    end = -b + sqrt(outer);
                 } else {
                     if (b >= 0.0 || outer < 0.0) return false;
                     start = -b - sqrt(outer);
-                    end = inner >= 0.0 ? -b - sqrt(inner) : -b + sqrt(outer);
+                    end = -b + sqrt(outer);
+                }
+                if (r >= bottom && b < 0.0 && inner >= 0.0) {
+                    if (ground >= 0.0) end = -b - sqrt(inner);
+                    else gap = vec2(-b - sqrt(inner), -b + sqrt(inner));
                 }
                 end = min(end, start + MAX_MARCH);
                 return end > start;
@@ -430,7 +440,8 @@ internal open class CloudProgram(parameters: AtmosphereParameters, main: String 
 
                 float start = 0.0;
                 float end = 0.0;
-                if (!ShellSegment(camera, eyeAltitude, direction, start, end)) discard;
+                vec2 gap;
+                if (!ShellSegment(camera, eyeAltitude, direction, start, end, gap)) discard;
 
                 // The steps do not depend on where the terrain is, or clouds in front of a ridge would change at it.
                 vec2 terrain = TerrainDistance(ray) * kilometers_per_meter;
@@ -448,8 +459,18 @@ internal open class CloudProgram(parameters: AtmosphereParameters, main: String 
                 float slice_cost = mix(SLICE_COST.x, SLICE_COST.y, among);
                 // Steps grow with the distance from the eye, so near clouds get the detail, and just as fast as it
                 // takes to reach the end with them.
-                float growth = log((end + march.z) / (start + march.z)) / (steps * SEARCH_SHARE);
-                float longest_stride = (end - start) / 8.0;
+                // The way under the clouds' bases takes no steps: counted in, it would leave the clouds beyond it a few
+                // long ones, and they would be one flat sheet.
+                float marched = end - start;
+                float planned = log((end + march.z) / (start + march.z));
+                float beyond_gap = 0.0;
+                if (gap.y > gap.x) {
+                    marched = gap.x - start + max(end - gap.y, 0.0);
+                    beyond_gap = max(log((end + march.z) / (gap.y + march.z)), 0.0);
+                    planned = log((gap.x + march.z) / (start + march.z)) + beyond_gap;
+                }
+                float growth = planned / (steps * SEARCH_SHARE);
+                float longest_stride = marched / 8.0;
                 float t = start;
                 float step_length = march.y;
                 float nu = dot(direction, sunDirection);
@@ -463,11 +484,21 @@ internal open class CloudProgram(parameters: AtmosphereParameters, main: String 
                 float wide_from = -1.0e12;
                 vec2 wide = vec2(0.0);
                 for (float i = 0.0; i < steps && transmittance > 0.02 && t < stop; t += step_length) {
+                    // Under the clouds' bases there is nothing to find: on to where the ray comes up among them again.
+                    if (t > gap.x && t < gap.y) {
+                        t = gap.y;
+                        if (t >= stop) break;
+                        sampled = t;
+                        in_cloud = false;
+                    }
                     float distance_grown = t + march.z;
                     float covered_step = max(march.y, distance_grown * growth);
                     float cloud_step = max(covered_step * 0.3, march.y * 0.5);
                     // Short steps put a march behind: what each of those left has to cover, to still reach the end.
-                    float catch_up = distance_grown * log(max((end + march.z) / distance_grown, 1.0)) / max(steps - i, 1.0);
+                    float left = t < gap.x
+                        ? log((gap.x + march.z) / distance_grown) + beyond_gap
+                        : log(max((end + march.z) / distance_grown, 1.0));
+                    float catch_up = distance_grown * left / max(steps - i, 1.0);
                     covered_step = max(covered_step, catch_up);
                     step_length = covered_step;
                     i += in_cloud ? slice_cost : 1.0;
@@ -559,6 +590,10 @@ internal open class CloudProgram(parameters: AtmosphereParameters, main: String 
                     air_transmittance);
                 if (hazeStrength > 0.0) {
                     radiance = radiance * air_transmittance + air_radiance * opacity;
+                    float clearness = dot(air_transmittance, vec3(1.0 / 3.0));
+                    float fade = smoothstep(HAZE_FADE.x, HAZE_FADE.y, clearness);
+                    radiance *= fade;
+                    opacity *= fade;
                 } else {
                     // Another atmosphere's air has another color. In front of the sky, far clouds let that through. The
                     // ground has no haze to let through: there they get one without a color.
