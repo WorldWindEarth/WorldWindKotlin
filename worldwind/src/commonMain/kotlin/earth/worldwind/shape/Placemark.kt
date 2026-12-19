@@ -96,7 +96,8 @@ open class Placemark @JvmOverloads constructor(
      */
     var isBillboardingEnabled = false
     /**
-     * Indicates whether this placemark has visual priority over other shapes in the scene.
+     * Indicates whether this placemark has visual priority over other shapes in the scene: it is drawn after them and,
+     * up to the horizon, in front of them and the terrain.
      */
     var isAlwaysOnTop = false
     /**
@@ -207,7 +208,7 @@ open class Placemark @JvmOverloads constructor(
         // Skip placemarks far off screen before level of detail, attributes and texture
         if (!rc.isPickMode && isFarOffScreen(rc)) return
 
-        // Compute the squared camera distance to the place point for ordering and comparisons; compute the actual
+        // Compute the squared camera distance to the place point for comparisons; compute the actual
         // distance only when needed for math (eye-distance scaling, billboard pixel size, level-of-detail selector).
         val cameraDistanceSq = if (isAlwaysOnTop) 0.0 else if (rc.globe.is2D) rc.viewingDistance * rc.viewingDistance
         else rc.cameraPoint.distanceToSquared(placePoint)
@@ -280,13 +281,21 @@ open class Placemark @JvmOverloads constructor(
         // Compute a screen depth offset appropriate for the current viewing parameters.
         var depthOffset = 0.0
         val absTilt = abs(rc.camera.tilt.inDegrees)
-        if (cameraDistanceSq < rc.horizonDistance * rc.horizonDistance && absTilt <= 90) {
+        val isWithinHorizon = if (isAlwaysOnTop) rc.isWithinHorizon(placePoint)
+        else cameraDistanceSq < rc.horizonDistance * rc.horizonDistance
+        if (isWithinHorizon && absTilt <= 90) {
             depthOffset = (1 - absTilt / 90) * DEFAULT_DEPTH_OFFSET
         }
 
         // Project the placemark's model point to screen coordinates, using the screen depth offset to push the screen
         // point's z component closer to the eye point.
         if (!rc.projectWithDepth(placePoint, depthOffset, screenPlacePoint)) return // clipped by the near plane or the far plane
+
+        // Order by the depth of the raised point, as that is what the depth test compares.
+        val orderSq = if (isAlwaysOnTop || rc.globe.is2D) cameraDistanceSq else rc.squaredDepth(placePoint)
+        // Being drawn last is not enough to be on top, as the other placemarks write depth. Past the horizon the depth
+        // test stays, for the globe to hide the placemark.
+        val isOnTop = isAlwaysOnTop && isWithinHorizon
 
         // Keep track of the drawable count to determine whether this placemark has enqueued drawables.
         val drawableCount = rc.drawableCount
@@ -306,7 +315,7 @@ open class Placemark @JvmOverloads constructor(
                 val pool = rc.getDrawablePool(DrawableLines.KEY)
                 val drawable = DrawableLines.obtain(pool)
                 prepareDrawableLeader(rc, drawable)
-                rc.offerShapeDrawable(drawable, cameraDistanceSq)
+                rc.offerShapeDrawable(drawable, orderSq)
             }
         }
 
@@ -319,7 +328,8 @@ open class Placemark @JvmOverloads constructor(
             val pool = rc.getDrawablePool(DrawableScreenTexture.KEY)
             val drawable = DrawableScreenTexture.obtain(pool)
             prepareDrawableIcon(rc, drawable, activeTexture)
-            rc.offerShapeDrawable(drawable, cameraDistanceSq)
+            if (isOnTop) drawable.enableDepthTest = false
+            rc.offerShapeDrawable(drawable, orderSq)
         }
 
         // If there's a label, perform these same operations for the label texture.
@@ -342,7 +352,8 @@ open class Placemark @JvmOverloads constructor(
                     val pool = rc.getDrawablePool(DrawableScreenTexture.KEY)
                     val drawable = DrawableScreenTexture.obtain(pool)
                     prepareDrawableLabel(rc, drawable, labelTexture)
-                    rc.offerShapeDrawable(drawable, cameraDistanceSq)
+                    if (isOnTop) drawable.enableDepthTest = false
+                    rc.offerShapeDrawable(drawable, orderSq)
                 }
             }
         }

@@ -25,6 +25,7 @@ import earth.worldwind.util.SynchronizedPool
 import earth.worldwind.util.glu.GLU
 import earth.worldwind.util.glu.GLUtessellator
 import kotlinx.coroutines.CompletableDeferred
+import kotlin.math.max
 import kotlin.math.tan
 import kotlin.reflect.KClass
 import kotlin.time.Instant
@@ -32,6 +33,9 @@ import kotlin.time.Instant
 open class RenderContext {
     companion object {
         private const val MAX_PICKED_OBJECT_ID = 0xFFFFFF
+
+        /** The least [isWithinHorizon] takes the horizon to be away, in meters: about that of a camera 8 m high. */
+        private const val LEAST_HORIZON_DISTANCE = 10_000.0
         /**
          * Maximum number of shape / label / placemark assemblies allowed per frame. Mostly a
          * fail-safe — the per-frame [maxAssemblyTimeMillis] cap is the real throttle for heavy
@@ -587,6 +591,27 @@ open class RenderContext {
         // The layer tells a shape's batch from the batches of other layers in the tile cache
         if (drawable is DrawableSurfaceShape && ::currentLayer.isInitialized) drawable.batchGroup = currentLayer.hashCode()
         drawableQueue?.offerDrawable(drawable, DrawableGroup.SURFACE, zOrder)
+    }
+
+    /**
+     * The squared depth of a point along the view, the one the depth test compares. Shapes facing the screen that write
+     * depth are ordered by it: in the order of their distance one drawn first may be the nearer in depth, and hides
+     * those drawn after it even where it is translucent.
+     */
+    internal fun squaredDepth(point: Vec3): Double {
+        val m = modelview.m
+        val z = m[8] * point.x + m[9] * point.y + m[10] * point.z + m[11]
+        return z * z
+    }
+
+    /**
+     * Whether the globe does not hide a point from the camera, terrain aside. A camera at sea level or under it has no
+     * [horizonDistance], but still sees what is around it.
+     */
+    internal fun isWithinHorizon(point: Vec3): Boolean {
+        if (globe.is2D) return true
+        val horizon = max(horizonDistance, LEAST_HORIZON_DISTANCE)
+        return cameraPoint.distanceToSquared(point) < horizon * horizon
     }
 
     fun offerShapeDrawable(drawable: Drawable, cameraDistanceSq: Double) {

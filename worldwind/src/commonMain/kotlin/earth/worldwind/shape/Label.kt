@@ -77,7 +77,8 @@ open class Label @JvmOverloads constructor(
     override val referencePosition get() = position
     override val isPointShape get() = true
     /**
-     * Indicates whether this placemark has visual priority over other shapes in the scene.
+     * Indicates whether this label has visual priority over other shapes in the scene: it is drawn after them and, up
+     * to the horizon, in front of them and the terrain.
      */
     var isAlwaysOnTop = false
     /**
@@ -150,8 +151,9 @@ open class Label @JvmOverloads constructor(
         // Compute a screen depth offset appropriate for the current viewing parameters. The configurable per-label
         // depthOffset is applied only while the label is within the horizon distance; beyond it no offset is used.
         val absTilt = abs(rc.camera.tilt.inDegrees)
-        val screenDepthOffset = if (renderData.cameraDistanceSq < rc.horizonDistance * rc.horizonDistance && absTilt <= 90)
-            (1 - absTilt / 90) * depthOffset else 0.0
+        val isWithinHorizon = if (isAlwaysOnTop) rc.isWithinHorizon(renderData.placePoint)
+        else renderData.cameraDistanceSq < rc.horizonDistance * rc.horizonDistance
+        val screenDepthOffset = if (isWithinHorizon && absTilt <= 90) (1 - absTilt / 90) * depthOffset else 0.0
 
         // Project the label's model point to screen coordinates, using the screen depth offset to push the screen
         // point's z component closer to the eye point.
@@ -242,11 +244,16 @@ open class Label @JvmOverloads constructor(
         else drawable.color.set(1f, 1f, 1f, 1f)
         drawable.opacity = if (rc.isPickMode) 1f else rc.currentLayer.opacity
         drawable.texture = texture
-        drawable.enableDepthTest = activeAttributes.isDepthTest
+        // Being drawn last is not enough to be on top, as the other labels and placemarks write depth. Past the horizon
+        // the depth test stays, for the globe to hide the label.
+        val isOnTop = isAlwaysOnTop && rc.isWithinHorizon(renderData.placePoint)
+        drawable.enableDepthTest = activeAttributes.isDepthTest && !isOnTop
         drawable.enableDepthWrite = true
 
-        // Enqueue a drawable for processing on the OpenGL thread.
-        rc.offerShapeDrawable(drawable, renderData.cameraDistanceSq)
+        // Enqueue a drawable for processing on the OpenGL thread, ordered by what the depth test compares.
+        val orderSq = if (isAlwaysOnTop || rc.globe.is2D) renderData.cameraDistanceSq
+        else rc.squaredDepth(renderData.placePoint)
+        rc.offerShapeDrawable(drawable, orderSq)
     }
 
     /**
