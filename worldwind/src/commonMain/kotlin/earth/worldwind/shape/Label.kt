@@ -112,6 +112,14 @@ open class Label @JvmOverloads constructor(
         const val DEFAULT_OFF_SCREEN_CULL_MARGIN = 512.0
 
         /**
+         * Whether text drawn individually with [attributes] in a layer of [opacity] goes to the order-independent
+         * transparency pass: only when the text itself is translucent. Opaque text with a translucent outline stays in
+         * the sorted queue, where its core writes depth and hides what is behind it; in the pass, the core would be
+         * averaged with the translucent shapes behind it. Its soft outline then shows no tint of those shapes.
+         */
+        internal fun isOitText(attributes: TextAttributes, opacity: Float) = attributes.textColor.alpha * opacity < 1f
+
+        /**
          * The label's properties associated with the current render pass.
          */
         private val renderData = RenderData()
@@ -245,8 +253,16 @@ open class Label @JvmOverloads constructor(
         drawable.enableDepthTest = activeAttributes.isDepthTest
         drawable.enableDepthWrite = true
 
-        // Enqueue a drawable for processing on the OpenGL thread.
-        rc.offerShapeDrawable(drawable, renderData.cameraDistanceSq)
+        // Enqueue a drawable for processing on the OpenGL thread. Opaque text writes depth in the sorted queue, so
+        // translucent shapes behind it are hidden and ones in front tint it. Translucent text goes to the
+        // order-independent transparency pass when it is active: drawn in the queue, it would be blended before the
+        // pass and its depth would cut the translucent shapes behind it out of its glyphs. The texture holds the fill
+        // and outline already blended, so the pass sees one fragment per pixel. Opaque text with a translucent outline
+        // stays in the queue (see isOitText). Text drawn on top of everything keeps its place after the pass.
+        if (isAlwaysOnTop || !isOitText(activeAttributes, rc.currentLayer.opacity) ||
+            !rc.offerTranslucentDrawable(drawable, renderData.cameraDistanceSq)) {
+            rc.offerShapeDrawable(drawable, renderData.cameraDistanceSq)
+        }
     }
 
     /**

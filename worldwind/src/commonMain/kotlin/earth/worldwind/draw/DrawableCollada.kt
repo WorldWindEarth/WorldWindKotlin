@@ -7,6 +7,7 @@ import earth.worldwind.layer.shadow.ShadowCaster
 import earth.worldwind.layer.shadow.ShadowMode
 import earth.worldwind.layer.shadow.applyShadowReceiverUniforms
 import earth.worldwind.render.Color
+import earth.worldwind.render.RenderContext
 import earth.worldwind.render.Texture
 import earth.worldwind.render.buffer.BufferObject
 import earth.worldwind.render.program.BasicTextureProgram
@@ -63,6 +64,10 @@ class DrawableCollada : Drawable, SightlineOccluder, ShadowCaster {
 
     companion object {
         val KEY = DrawableCollada::class
+        /** The entities a draw takes: see [drawEntities]. */
+        private const val ALL = 0
+        private const val OPAQUE = 1
+        private const val TRANSLUCENT = 2
     }
 
     override fun recycle() {
@@ -70,14 +75,43 @@ class DrawableCollada : Drawable, SightlineOccluder, ShadowCaster {
         vertexBuffer = null
         indexBuffer = null
         entities.clear()
+        isTranslucentInOit = false
     }
 
     /** Kept alive off-camera for the shadow/sightline depth passes; color draw skips. */
     var isOccluderOnly = false
 
+    /**
+     * True when the frame's order-independent transparency pass draws the translucent entities, through a
+     * [DrawableColladaTranslucent]: [draw] then draws only the opaque ones.
+     */
+    internal var isTranslucentInOit = false
+        private set
+
+    private fun isTranslucent(entity: EntityDrawState) = entity.opacity * layerOpacity < 1f
+
+    /**
+     * Offers this drawable at [cameraDistanceSq], and its translucent entities, if any, to the frame's
+     * order-independent transparency pass when it is active: drawn in the sorted queue, they would blend in the order
+     * of whole models, and hide the translucent content drawn after them.
+     */
+    fun offer(rc: RenderContext, cameraDistanceSq: Double) {
+        rc.offerShapeDrawable(this, cameraDistanceSq)
+        if (isOccluderOnly || !rc.isOitActive || entities.none { isTranslucent(it) }) return
+        isTranslucentInOit = rc.offerTranslucentDrawable(DrawableColladaTranslucent(this), cameraDistanceSq)
+    }
+
     override fun draw(dc: DrawContext) {
         if (isOccluderOnly) return // queued only for the depth passes
-        val prog = program ?: return
+        drawEntities(dc, program ?: return, if (isTranslucentInOit && !dc.isPickMode) OPAQUE else ALL)
+    }
+
+    /** Draws the translucent entities, in the order-independent transparency pass (see [isTranslucentInOit]). */
+    internal fun drawTranslucent(dc: DrawContext) {
+        drawEntities(dc, dc.programFor(program ?: return), TRANSLUCENT)
+    }
+
+    private fun drawEntities(dc: DrawContext, prog: BasicTextureProgram, part: Int) {
         if (!prog.useProgram(dc)) return
         if (vertexBuffer?.bindBuffer(dc) != true) return
 
@@ -99,7 +133,9 @@ class DrawableCollada : Drawable, SightlineOccluder, ShadowCaster {
 
         if (doubleSided) dc.gl.disable(GL_CULL_FACE)
 
-        for (entity in entities) drawEntity(dc, prog, entity)
+        for (entity in entities) {
+            if (part == ALL || (part == TRANSLUCENT) == isTranslucent(entity)) drawEntity(dc, prog, entity)
+        }
 
         if (doubleSided) dc.gl.enable(GL_CULL_FACE)
         // [drawEntity] disables depth write for translucent entities and never restores it.

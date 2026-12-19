@@ -1,6 +1,8 @@
 package earth.worldwind.shape
 
 import earth.worldwind.PickedObject
+import earth.worldwind.draw.DrawShapeState
+import earth.worldwind.draw.Drawable
 import earth.worldwind.geom.*
 import earth.worldwind.geom.Angle.Companion.degrees
 import earth.worldwind.globe.Globe
@@ -522,6 +524,16 @@ abstract class AbstractShape(
         val box = currentBoundindData.boundingBox
         if (box.isUnitBox) return false // surface shapes don't cast
         return rc.intersectsShadowCasterRegion(box.center, box.radius)
+    }
+
+    /**
+     * Offers a 3D drawable of this shape: a translucent one (drawn without depth writes) to the frame's
+     * order-independent transparency pass when it is active, otherwise at its camera distance.
+     */
+    protected fun offerShapeDrawable(rc: RenderContext, drawable: Drawable, drawState: DrawShapeState, cameraDistanceSq: Double) {
+        if (drawState.enableDepthWrite || drawState.isOccluderOnly || !rc.offerTranslucentDrawable(drawable, cameraDistanceSq)) {
+            rc.offerShapeDrawable(drawable, cameraDistanceSq)
+        }
     }
 
     protected open fun determineActiveAttributes(rc: RenderContext) {

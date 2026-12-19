@@ -195,14 +195,35 @@ class OsmBuildingsTile(
         var chunkStart = 0
         while (chunkStart < ranges.size) {
             val chunkEnd = min(chunkStart + DrawShapeState.MAX_DRAW_ELEMENTS, ranges.size)
-            emitDrawable(rc, tileData, ranges, chunkStart, chunkEnd, cameraDistanceSq)
+            emitDrawables(rc, tileData, ranges, chunkStart, chunkEnd, cameraDistanceSq)
             chunkStart = chunkEnd
         }
     }
 
-    private fun emitDrawable(
+    /**
+     * Emits the buildings of [ranges] from [from] to [to]: in one drawable, or, when the frame has an order-independent
+     * transparency pass and they mix opaque and translucent colours, the opaque ones in the sorted queue and the
+     * translucent ones in the pass.
+     */
+    private fun emitDrawables(
         rc: RenderContext, tileData: TileData, ranges: List<ColorRange>,
         from: Int, to: Int, cameraDistanceSq: Double,
+    ) {
+        if (!rc.isOitActive) return emitDrawable(rc, tileData, ranges, from, to, cameraDistanceSq, PART_ALL)
+        val opacity = rc.currentLayer.opacity
+        var anyOpaque = false
+        var anyTranslucent = false
+        for (i in from until to) if (isOpaque(ranges[i], opacity)) anyOpaque = true else anyTranslucent = true
+        if (anyOpaque) emitDrawable(rc, tileData, ranges, from, to, cameraDistanceSq, PART_OPAQUE)
+        if (anyTranslucent) emitDrawable(rc, tileData, ranges, from, to, cameraDistanceSq, PART_TRANSLUCENT)
+    }
+
+    /** As [emitDrawable] tells it: the alpha is the low byte of the packed colour (see [packColor]). */
+    private fun isOpaque(range: ColorRange, opacity: Float) = (range.colorPacked and 0xFF) / 255f * opacity >= 1f
+
+    private fun emitDrawable(
+        rc: RenderContext, tileData: TileData, ranges: List<ColorRange>,
+        from: Int, to: Int, cameraDistanceSq: Double, part: Int,
     ) {
         val pool = rc.getDrawablePool(DrawableShape.KEY)
         val drawable = DrawableShape.obtain(pool)
@@ -243,7 +264,9 @@ class OsmBuildingsTile(
         for (i in from until to) {
             val range = ranges[i]
             unpackColorInto(range.colorPacked, drawState.color)
-            if (drawState.color.alpha * drawState.opacity >= 1f) anyOpaque = true else allOpaque = false
+            val isOpaque = drawState.color.alpha * drawState.opacity >= 1f
+            if (part == PART_OPAQUE && !isOpaque || part == PART_TRANSLUCENT && isOpaque) continue
+            if (isOpaque) anyOpaque = true else allOpaque = false
             drawState.drawElements(
                 GL_TRIANGLES, range.count, GL_UNSIGNED_INT, range.offset * Int.SIZE_BYTES,
             )
@@ -252,7 +275,9 @@ class OsmBuildingsTile(
 
         // Before the sky and the clouds, as opaque polygons are. Without a depth test they leave no depth to keep these off
         if (allOpaque && drawState.enableDepthTest) rc.offerSurfaceDrawable(drawable, 0.0)
-        else rc.offerShapeDrawable(drawable, cameraDistanceSq)
+        else if (part != PART_TRANSLUCENT || !rc.offerTranslucentDrawable(drawable, cameraDistanceSq)) {
+            rc.offerShapeDrawable(drawable, cameraDistanceSq)
+        }
     }
 
     private fun emitPickDrawable(
@@ -659,6 +684,10 @@ class OsmBuildingsTile(
     companion object {
         // x, y, z local-space float — matches [TriangleShaderProgram]'s one-vertex-mode layout.
         private const val VERTEX_STRIDE = 3
+        /** The buildings an [emitDrawable] takes: all of them, or those of opaque or of translucent colours. */
+        private const val PART_ALL = 0
+        private const val PART_OPAQUE = 1
+        private const val PART_TRANSLUCENT = 2
 
         /** Pack RGBA floats [0, 1] into one Int (R | G | B | A), 8 bits per channel. */
         private fun packColor(c: Color): Int {
