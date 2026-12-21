@@ -85,6 +85,21 @@ class CloudStencilTest {
     }
 
     @Test
+    fun aDrawableTakenOffTheQueueInTheTransparencyPassClearsNoMark() {
+        // A drawable that merges the next ones, as screen textures do, takes them off the pass's queue itself.
+        val opaque = mockk<Drawable>(relaxed = true) { every { cloudStencil } returns CloudStencil.CLEAR }
+        dc.drawableQueue = DrawableQueue().apply { offerDrawable(opaque, DrawableGroup.SHAPE, -1.0) }
+        dc.beginCloudStencil()
+        dc.isOitPass = true
+        clearMocks(gl, answers = false)
+
+        dc.pollDrawable()
+
+        verify { gl.stencilMask(0x00) }
+        verify(exactly = 0) { gl.stencilMask(OVER_CLOUDS_BIT) }
+    }
+
+    @Test
     fun pollingWithoutCloudsTouchesNoStencilState() {
         dc.drawableQueue = DrawableQueue().apply { offerDrawable(mockk(relaxed = true), DrawableGroup.SHAPE, -1.0) }
 

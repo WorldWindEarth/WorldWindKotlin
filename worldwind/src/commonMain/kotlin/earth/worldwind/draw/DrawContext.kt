@@ -758,7 +758,7 @@ open class DrawContext(val gl: Kgl) {
      */
     fun pollDrawable(): Drawable? {
         val next = drawableQueue?.pollDrawable()
-        if (next == null) endCloudStencil() else if (isCloudStencilActive) applyCloudStencil(next.cloudStencil)
+        if (next == null) endCloudStencil() else if (isCloudStencilActive) applyCloudStencil(cloudStencilOf(next))
         return next
     }
 

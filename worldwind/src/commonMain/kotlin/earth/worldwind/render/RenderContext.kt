@@ -638,6 +638,14 @@ open class RenderContext {
     }
 
     /**
+     * Offers a drawable after every shape at a camera distance and after the frame's order-independent transparency
+     * pass, before the shapes on top of everything: the place of the clouds' composite, which covers what lies behind it.
+     */
+    internal fun offerDrawableAfterTranslucency(drawable: Drawable) {
+        drawableQueue?.offerDrawableAfterTranslucency(drawable)
+    }
+
+    /**
      * Offers a translucent drawable to the frame's order-independent transparency pass when [isOitActive], and returns
      * true; otherwise returns false and the caller offers it as before. Drawables offered here draw in any order, with
      * depth writes off and the OIT blend set by the pass, using the OIT variant of their program

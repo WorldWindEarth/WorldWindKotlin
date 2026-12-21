@@ -18,13 +18,14 @@ open class DrawableQueue internal constructor(){
 
     companion object {
         protected const val MIN_CAPACITY_INCREMENT = 12
-        /** Sort phases, in draw order: the groups, with [DrawableGroup.SHAPE] split in three (see [Entry.sortKey]). */
+        /** Sort phases, in draw order: the groups, with [DrawableGroup.SHAPE] split in four (see [Entry.sortKey]). */
         private const val PHASE_BACKGROUND = 0L
         private const val PHASE_SURFACE = 1L
         private const val PHASE_SHAPE = 2L
         private const val PHASE_AFTER_SHAPES = 3L
-        private const val PHASE_SHAPE_ON_TOP = 4L
-        private const val PHASE_SCREEN = 5L
+        private const val PHASE_AFTER_TRANSLUCENCY = 4L
+        private const val PHASE_SHAPE_ON_TOP = 5L
+        private const val PHASE_SCREEN = 6L
     }
 
     fun offerDrawable(drawable: Drawable, groupId: DrawableGroup, depth: Double) {
@@ -44,6 +45,13 @@ open class DrawableQueue internal constructor(){
      * composites what the shapes drew, such as [DrawableOitPass]. Drawables offered here keep their offer order.
      */
     internal fun offerDrawableAfterShapes(drawable: Drawable) = add(drawable, PHASE_AFTER_SHAPES, 0.0)
+
+    /**
+     * Offers [drawable] after every drawable offered by [offerDrawableAfterShapes], so after the order-independent
+     * transparency pass, and before the shapes on top of everything: the place of a drawable that covers what every
+     * shape at a camera distance drew, such as the clouds' composite. Drawables offered here keep their offer order.
+     */
+    internal fun offerDrawableAfterTranslucency(drawable: Drawable) = add(drawable, PHASE_AFTER_TRANSLUCENCY, 0.0)
 
     private fun add(drawable: Drawable, phase: Long, order: Double) {
         val capacity = entries.size
@@ -85,10 +93,11 @@ open class DrawableQueue internal constructor(){
         /**
          * Pre-computed sort key encoding the phase (bits 63-61), order top 30 bits (bits 60-31), ordinal low 30 bits
          * (bits 29-0). The phase is the group, except that [DrawableGroup.SHAPE] drawables with a negative order (at a
-         * camera distance) sort before the ones drawn after shapes ([offerDrawableAfterShapes]), and those before
-         * shapes with order 0 or more (on top of everything): the phase, not the order's truncated bits, keeps these
-         * apart. The order field is converted via the IEEE 754 total-order transform so negative depths (used by 3D
-         * shapes to prioritize closer objects) sort correctly. Bit 63 encodes the phase MSB — use unsigned comparison.
+         * camera distance) sort before the ones drawn after shapes ([offerDrawableAfterShapes]), those before the ones
+         * drawn after them ([offerDrawableAfterTranslucency]), and those before shapes with order 0 or more (on top of
+         * everything): the phase, not the order's truncated bits, keeps these apart. The order field is
+         * converted via the IEEE 754 total-order transform so negative depths (used by 3D shapes to prioritize closer
+         * objects) sort correctly. Bit 63 encodes the phase MSB — use unsigned comparison.
          */
         var sortKey = 0L
 

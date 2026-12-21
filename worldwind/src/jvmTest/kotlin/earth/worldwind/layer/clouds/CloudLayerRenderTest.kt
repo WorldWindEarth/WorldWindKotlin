@@ -489,20 +489,23 @@ class CloudLayerRenderTest {
     }
 
     @Test
-    fun theCompositeDrawsAfterTheShapesAtADistanceAndBeforeTheShapesOnTop() {
+    fun theCompositeDrawsAfterTheShapesAtADistanceAndTheirTranslucencyAndBeforeTheShapesOnTop() {
         val queue = DrawableQueue()
         val far = mockk<Drawable>(relaxed = true)
         val near = mockk<Drawable>(relaxed = true)
+        val translucency = mockk<Drawable>(relaxed = true)
         val onTop = mockk<Drawable>(relaxed = true)
         val composite = readyClouds().filterIsInstance<DrawableCloudsComposite>().single()
+        // The clouds' layer may be drawn before the layers whose shapes it covers.
+        queue.offerDrawableAfterTranslucency(composite)
         queue.offerDrawable(onTop, DrawableGroup.SHAPE, -0.0)
-        queue.offerDrawable(composite, DrawableGroup.SHAPE, -DrawableCloudsComposite.AFTER_DISTANCE_SHAPES)
         queue.offerDrawable(near, DrawableGroup.SHAPE, -1e-6) // a millimeter away
+        queue.offerDrawableAfterShapes(translucency)
         queue.offerDrawable(far, DrawableGroup.SHAPE, -1e12)
 
         queue.sortDrawables()
 
-        assertEquals(listOf(far, near, composite, onTop), List(4) { queue.pollDrawable() })
+        assertEquals(listOf(far, near, translucency, composite, onTop), List(5) { queue.pollDrawable() })
     }
 
     @Test

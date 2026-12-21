@@ -38,6 +38,9 @@ internal class DrawableOitPass private constructor() : Drawable {
         }
     }
 
+    /** The pass composites without writing depth; its children set their own cloud stencil (see [drawChildren]). */
+    override val cloudStencil get() = CloudStencil.KEEP
+
     /** Adds [drawable] at [cameraDistanceSq], the distance it would have been offered at outside the pass. */
     fun addChild(drawable: Drawable, cameraDistanceSq: Double) =
         children.offerDrawable(drawable, DrawableGroup.SHAPE, -cameraDistanceSq)
@@ -97,6 +100,10 @@ internal class DrawableOitPass private constructor() : Drawable {
                     dc.gl.blendFuncSeparate(GL_ONE, GL_ONE, GL_ZERO, GL_ONE_MINUS_SRC_ALPHA)
                     dc.gl.depthMask(false)
                 }
+                // The accumulation target shares the scene's depth-stencil texture, and stencil is not blended: a
+                // translucent placemark marks the pixels it passes as it would outside the pass. Nothing in the pass
+                // writes depth, so nothing in it clears the mark.
+                if (dc.isCloudStencilActive) dc.applyCloudStencil(dc.cloudStencilOf(next))
                 try {
                     next.draw(dc)
                 } catch (e: Exception) {
@@ -105,6 +112,9 @@ internal class DrawableOitPass private constructor() : Drawable {
             }
         } finally {
             dc.drawableQueue = queue
+            // The composite covers the viewport without a depth test: in a child's stencil state it would mark or clear
+            // every pixel it draws.
+            if (dc.isCloudStencilActive) dc.applyCloudStencil(CloudStencil.KEEP)
         }
     }
 
