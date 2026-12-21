@@ -45,6 +45,13 @@ internal fun DrawContext.beginCloudStencil() {
 }
 
 /**
+ * The state [drawable] draws in: its own [Drawable.cloudStencil], except that in the order-independent transparency
+ * pass nothing writes depth, so nothing there clears the mark.
+ */
+internal fun DrawContext.cloudStencilOf(drawable: Drawable) =
+    drawable.cloudStencil.let { if (isOitPass && it == CloudStencil.CLEAR) CloudStencil.KEEP else it }
+
+/**
  * Sets the whole stencil state for a drawable that is about to draw while the cloud stencil is active. Set in full for
  * every drawable, since a drawable may leave the stencil in any state; code that changes it and then draws more of the
  * same drawable puts it back with [restoreStencilState].
