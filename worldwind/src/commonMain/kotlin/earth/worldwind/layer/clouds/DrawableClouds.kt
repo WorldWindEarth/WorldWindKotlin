@@ -2,6 +2,9 @@ package earth.worldwind.layer.clouds
 
 import earth.worldwind.draw.DrawContext
 import earth.worldwind.draw.Drawable
+import earth.worldwind.draw.OVER_CLOUDS_BIT
+import earth.worldwind.draw.beginCloudStencil
+import earth.worldwind.draw.endCloudStencil
 import earth.worldwind.geom.Matrix4
 import earth.worldwind.geom.Vec3
 import earth.worldwind.layer.atmosphere.scattering.AtmosphereSpace
@@ -13,8 +16,9 @@ import earth.worldwind.util.Pool
 import earth.worldwind.util.kgl.*
 
 /**
- * Draws the clouds into a target smaller than the viewport and that target over the frame, or the next part of
- * their noise texture while it is not ready.
+ * Draws the clouds into a target smaller than the viewport, or the next part of their noise texture while it is not
+ * ready. The target goes over the frame later, when [DrawableCloudsComposite] draws after the shapes: whatever drew
+ * before and lies behind a cloud is covered then, except where a drawable kept the clouds off ([OVER_CLOUDS_BIT]).
  */
 internal class DrawableClouds private constructor() : Drawable {
     val view = ScatteringView()
@@ -41,6 +45,8 @@ internal class DrawableClouds private constructor() : Drawable {
     var downscale = 1
     /** The turn of the globe against the clouds that the wind has carried away. */
     val drift = Matrix4()
+    /** The target marched in this frame, for [DrawableCloudsComposite]; null until the march succeeds. */
+    private var marched: CloudTarget? = null
     private val eye = Vec3()
     private val mvpMatrix = Matrix4()
     private val inverseMvpMatrix = Matrix4()
@@ -54,6 +60,7 @@ internal class DrawableClouds private constructor() : Drawable {
         shadowCompositeProgram = null
         tables = null
         noise = null
+        marched = null
         pool?.release(this)
         pool = null
     }
@@ -61,7 +68,7 @@ internal class DrawableClouds private constructor() : Drawable {
     override fun draw(dc: DrawContext) {
         val program = program ?: return
         val terrainProgram = terrainProgram ?: return
-        val compositeProgram = compositeProgram ?: return
+        if (compositeProgram == null) return
         val tables = tables ?: return
         val noise = noise ?: return
         val space = view.space ?: return
@@ -76,7 +83,11 @@ internal class DrawableClouds private constructor() : Drawable {
         val target = CloudTarget.obtain(dc, width, height)
         if (drawTerrainDepth(dc, terrainProgram, target)) {
             if (castShadows(dc, tables, noise, space, target)) compositeShadows(dc, target)
-            if (march(dc, program, tables, noise, space, target)) composite(dc, compositeProgram, target)
+            if (march(dc, program, tables, noise, space, target)) {
+                marched = target
+                // The shapes that follow keep the clouds off the pixels they win, or give them back (see CloudStencil).
+                dc.beginCloudStencil()
+            }
         }
         // The tables and the target took texture units the shadow cascades are bound to once a frame.
         dc.lastShadowTextureBindStamp = -1L
@@ -202,6 +213,26 @@ internal class DrawableClouds private constructor() : Drawable {
         tables.unbind3D(dc, GL_TEXTURE0 + ScatteringProgram.TABLE_UNIT)
         tables.unbind3D(dc, GL_TEXTURE0 + CloudProgram.NOISE_UNIT)
         dc.activeTextureUnit(GL_TEXTURE0)
+    }
+
+    /**
+     * Blends the target marched in this frame over the frame, but not over the pixels a drawable marked with
+     * [OVER_CLOUDS_BIT] since the march. Does nothing when the march did not draw.
+     */
+    fun drawComposite(dc: DrawContext) {
+        dc.endCloudStencil()
+        val target = marched ?: return
+        val program = compositeProgram ?: return
+        dc.gl.enable(GL_STENCIL_TEST)
+        dc.gl.stencilFunc(GL_EQUAL, 0, OVER_CLOUDS_BIT)
+        dc.gl.stencilMask(0x00)
+        composite(dc, program, target)
+        // Restore the default WorldWind OpenGL state.
+        dc.gl.disable(GL_STENCIL_TEST)
+        dc.gl.stencilFunc(GL_ALWAYS, 0, 0xFF)
+        dc.gl.stencilMask(0xFF)
+        // The composite program took texture units the shadow cascades are bound to once a frame.
+        dc.lastShadowTextureBindStamp = -1L
     }
 
     private fun composite(dc: DrawContext, program: CloudCompositeProgram, target: CloudTarget) {

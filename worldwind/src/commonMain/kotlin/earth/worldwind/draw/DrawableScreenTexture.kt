@@ -17,6 +17,8 @@ open class DrawableScreenTexture protected constructor(): Drawable {
     var opacity = 1.0f
     var enableDepthTest = true
     var enableDepthWrite = true
+    /** Whether the clouds leave this texture visible over them (see [CloudStencil.MARK]). */
+    var isAboveClouds = false
     var program: BasicShaderProgram? = null
     var texture: Texture? = null
     private var pool: Pool<DrawableScreenTexture>? = null
@@ -33,7 +35,14 @@ open class DrawableScreenTexture protected constructor(): Drawable {
         }
     }
 
+    override val cloudStencil get() = when {
+        isAboveClouds -> CloudStencil.MARK
+        enableDepthWrite -> CloudStencil.CLEAR
+        else -> CloudStencil.KEEP
+    }
+
     override fun recycle() {
+        isAboveClouds = false
         program = null
         texture = null
         pool?.release(this)
@@ -108,5 +117,7 @@ open class DrawableScreenTexture protected constructor(): Drawable {
         if (!drawable.enableDepthTest) dc.gl.enable(GL_DEPTH_TEST)
     }
 
-    protected open fun canBatchWith(that: Drawable) = that is DrawableScreenTexture && program === that.program
+    // The frame controller sets the cloud stencil for the first texture of a batch only, so a batch shares it.
+    protected open fun canBatchWith(that: Drawable) =
+        that is DrawableScreenTexture && program === that.program && cloudStencil == that.cloudStencil
 }

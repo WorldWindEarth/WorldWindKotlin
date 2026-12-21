@@ -119,7 +119,10 @@ class DrawableCollada : Drawable, SightlineOccluder, ShadowCaster {
             prog.loadColor(entity.color)
             prog.loadOpacity(opacity)
         }
-        dc.gl.depthMask(opacity >= 1f || dc.isPickMode)
+        val depthWrite = opacity >= 1f || dc.isPickMode
+        dc.gl.depthMask(depthWrite)
+        // A translucent entity hides nothing behind it, so it leaves the over-clouds bit alone (CloudStencil.KEEP).
+        if (dc.isCloudStencilActive) dc.gl.stencilMask(if (depthWrite) OVER_CLOUDS_BIT else 0x00)
 
         // Texture
         var textureEnabled = false

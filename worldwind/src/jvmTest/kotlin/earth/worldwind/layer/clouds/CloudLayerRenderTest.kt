@@ -3,7 +3,13 @@ package earth.worldwind.layer.clouds
 import earth.worldwind.WorldWind
 import earth.worldwind.draw.DrawContext
 import earth.worldwind.draw.Drawable
+import earth.worldwind.draw.CloudStencil
+import earth.worldwind.draw.DrawableGroup
+import earth.worldwind.draw.DrawableLines
 import earth.worldwind.draw.DrawableQueue
+import earth.worldwind.draw.DrawableScreenTexture
+import earth.worldwind.draw.OVER_CLOUDS_BIT
+import earth.worldwind.draw.applyCloudStencil
 import earth.worldwind.draw.DrawableTerrain
 import earth.worldwind.frame.Frame
 import earth.worldwind.geom.Angle.Companion.degrees
@@ -15,7 +21,10 @@ import earth.worldwind.layer.atmosphere.AtmosphereLayer
 import earth.worldwind.layer.atmosphere.scattering.ComputingWindow
 import earth.worldwind.layer.atmosphere.scattering.DrawableScatteringPrecompute
 import earth.worldwind.layer.atmosphere.scattering.ScatteringTables
+import earth.worldwind.layer.RenderableLayer
 import earth.worldwind.render.RenderResourceCache
+import earth.worldwind.shape.Label
+import earth.worldwind.shape.Placemark
 import earth.worldwind.util.kgl.*
 import io.mockk.clearMocks
 import io.mockk.every
@@ -76,7 +85,12 @@ class CloudLayerRenderTest {
     @AfterTest
     fun forgetCalls() = clearMocks(gl)
 
-    private fun drawClouds() = render().filterIsInstance<DrawableClouds>().single().draw(dc)
+    /** Marches the clouds, as the end of the surface group does, then composites them, as after the shapes. */
+    private fun drawClouds() {
+        val drawables = render()
+        drawables.filterIsInstance<DrawableClouds>().single().draw(dc)
+        drawables.filterIsInstance<DrawableCloudsComposite>().single().draw(dc)
+    }
 
     @Test
     fun untilTheAtmosphereTablesAreReadyOnlyTheirComputationIsQueued() {
@@ -464,5 +478,89 @@ class CloudLayerRenderTest {
         assertTrue(renderInWind(20.0))
         engine.camera.position.altitude = 1.2e7
         assertFalse(renderInWind(20.0))
+    }
+
+    private fun readyClouds(): List<Drawable> {
+        computeTables()
+        render()
+        while (!noise().isReady) noise().generate(dc)
+        dc.viewport.set(0, 0, 800, 600)
+        return render()
+    }
+
+    @Test
+    fun theCompositeDrawsAfterTheShapesAtADistanceAndBeforeTheShapesOnTop() {
+        val queue = DrawableQueue()
+        val far = mockk<Drawable>(relaxed = true)
+        val near = mockk<Drawable>(relaxed = true)
+        val onTop = mockk<Drawable>(relaxed = true)
+        val composite = readyClouds().filterIsInstance<DrawableCloudsComposite>().single()
+        queue.offerDrawable(onTop, DrawableGroup.SHAPE, -0.0)
+        queue.offerDrawable(composite, DrawableGroup.SHAPE, -DrawableCloudsComposite.AFTER_DISTANCE_SHAPES)
+        queue.offerDrawable(near, DrawableGroup.SHAPE, -1e-6) // a millimeter away
+        queue.offerDrawable(far, DrawableGroup.SHAPE, -1e12)
+
+        queue.sortDrawables()
+
+        assertEquals(listOf(far, near, composite, onTop), List(4) { queue.pollDrawable() })
+    }
+
+    @Test
+    fun theMarchClearsTheOverCloudsBitAndTheCompositeLeavesTheMarkedPixels() {
+        val drawables = readyClouds()
+        val clouds = drawables.filterIsInstance<DrawableClouds>().single()
+        val composite = drawables.filterIsInstance<DrawableCloudsComposite>().single()
+
+        clouds.draw(dc)
+
+        assertTrue(dc.isCloudStencilActive)
+        verifyOrder {
+            gl.stencilMask(OVER_CLOUDS_BIT)
+            gl.clear(GL_STENCIL_BUFFER_BIT)
+            gl.stencilMask(0xFF)
+        }
+        clearMocks(gl, answers = false)
+        dc.applyCloudStencil(CloudStencil.MARK)
+
+        composite.draw(dc)
+
+        assertFalse(dc.isCloudStencilActive)
+        verifyOrder {
+            gl.stencilFunc(GL_EQUAL, 0, OVER_CLOUDS_BIT)
+            gl.stencilMask(0x00)
+            gl.drawArrays(GL_TRIANGLE_STRIP, 0, 4)
+            gl.disable(GL_STENCIL_TEST)
+            gl.stencilFunc(GL_ALWAYS, 0, 0xFF)
+            gl.stencilMask(0xFF)
+        }
+    }
+
+    @Test
+    fun cloudsThatWereNotMarchedLeaveTheStencilAlone() {
+        computeTables()
+        val drawables = render() // the noise is not ready yet
+        drawables.filterIsInstance<DrawableClouds>().single().draw(dc)
+        drawables.filterIsInstance<DrawableCloudsComposite>().single().draw(dc)
+
+        assertFalse(dc.isCloudStencilActive)
+        verify(exactly = 0) { gl.enable(GL_STENCIL_TEST) }
+        verify(exactly = 0) { gl.clear(GL_STENCIL_BUFFER_BIT) }
+    }
+
+    @Test
+    fun placemarksAndLabelsStayOverTheCloudsUnlessToldNotTo() {
+        val placemark = Placemark(Position.fromDegrees(30.0, -85.0, 0.0)).apply {
+            label = "label"
+            attributes.isDrawLeader = true
+        }
+        val label = Label(Position.fromDegrees(30.01, -85.0, 0.0), "text")
+        engine.layers.addLayer(RenderableLayer().apply { addRenderable(placemark); addRenderable(label) })
+        fun drawables() = render().filter { it is DrawableScreenTexture || it is DrawableLines }
+
+        assertTrue(drawables().isNotEmpty())
+        assertTrue(drawables().all { it.cloudStencil == CloudStencil.MARK })
+        placemark.isAboveClouds = false
+        label.isAboveClouds = false
+        assertTrue(drawables().all { it.cloudStencil == CloudStencil.CLEAR })
     }
 }

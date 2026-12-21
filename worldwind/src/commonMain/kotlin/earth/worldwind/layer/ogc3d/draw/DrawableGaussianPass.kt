@@ -1,5 +1,6 @@
 package earth.worldwind.layer.ogc3d.draw
 
+import earth.worldwind.draw.CloudStencil
 import earth.worldwind.draw.DrawContext
 import earth.worldwind.draw.Drawable
 import earth.worldwind.draw.DrawableShadow
@@ -74,6 +75,9 @@ open class DrawableGaussianPass protected constructor() : Drawable, ShadowCaster
         if (depthSq < nearestChildDepthSq) nearestChildDepthSq = depthSq
         children.add(child)
     }
+
+    /** Splats write no depth outside picking, so they hide nothing marked before them. */
+    override val cloudStencil get() = CloudStencil.KEEP
 
     override fun recycle() {
         for (child in children) child.recycle()

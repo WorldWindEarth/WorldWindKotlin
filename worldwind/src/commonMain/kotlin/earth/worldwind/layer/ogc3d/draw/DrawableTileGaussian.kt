@@ -1,5 +1,6 @@
 package earth.worldwind.layer.ogc3d.draw
 
+import earth.worldwind.draw.CloudStencil
 import earth.worldwind.draw.DrawContext
 import earth.worldwind.draw.Drawable
 import earth.worldwind.draw.DrawableShadow
@@ -106,6 +107,9 @@ open class DrawableTileGaussian protected constructor() : Drawable, ShadowCaster
         worldBoundingCenter.copy(center)
         worldBoundingRadius = radius
     }
+
+    /** Splats write no depth outside picking, so they hide nothing marked before them. */
+    override val cloudStencil get() = CloudStencil.KEEP
 
     override fun recycle() {
         content = null

@@ -141,6 +141,10 @@ open class DrawContext(val gl: Kgl) {
     var lastShadowTextureBindStamp: Long = -1L
     /** The reduced-resolution target the cloud layer draws into in this context. */
     internal var cloudTarget: earth.worldwind.layer.clouds.CloudTarget? = null
+    /** Whether the frame controller applies each drawable's [CloudStencil] before drawing it (see [beginCloudStencil]). */
+    internal var isCloudStencilActive = false
+    /** The [CloudStencil] state last set, or null when the stencil test is in its default state. */
+    internal var appliedCloudStencil: CloudStencil? = null
     /**
      * Per-frame sightline-receiver state. Populated by [DrawableSightline] when its depth pass
      * runs (BACKGROUND group); read by every shape program that splices in
@@ -630,6 +634,8 @@ open class DrawContext(val gl: Kgl) {
         pickPoint = null
         depthToColorProgram = null
         isPickMode = false
+        isCloudStencilActive = false
+        appliedCloudStencil = null
         hasGroundCoverageMask = false
         groundCoverageRegions.clear()
         groundOverlaySurfaces.clear()
@@ -717,7 +723,16 @@ open class DrawContext(val gl: Kgl) {
 
     fun peekDrawable() = drawableQueue?.peekDrawable()
 
-    fun pollDrawable() = drawableQueue?.pollDrawable()
+    /**
+     * Takes the next drawable off the queue. While the cloud stencil is active it also sets the stencil state for that
+     * drawable (see [CloudStencil]), and the end of the queue ends the cloud stencil, so a frame controller with its
+     * own drawing loop keeps the drawables over the clouds.
+     */
+    fun pollDrawable(): Drawable? {
+        val next = drawableQueue?.pollDrawable()
+        if (next == null) endCloudStencil() else if (isCloudStencilActive) applyCloudStencil(next.cloudStencil)
+        return next
+    }
 
     fun rewindDrawables() {
         surfaceShapeBatches.clear()

@@ -82,6 +82,11 @@ open class Label @JvmOverloads constructor(
      */
     var isAlwaysOnTop = false
     /**
+     * Indicates whether this label stays visible over the clouds of a cloud layer. When false, a cloud in front of it
+     * covers it as it covers other shapes. Terrain and nearer shapes hide it either way.
+     */
+    var isAboveClouds = true
+    /**
      * Sets the eye altitude, in meters, above which this label is not displayed.
      */
     var visibilityThreshold = 0.0
@@ -249,6 +254,7 @@ open class Label @JvmOverloads constructor(
         val isOnTop = isAlwaysOnTop && rc.isWithinHorizon(renderData.placePoint)
         drawable.enableDepthTest = activeAttributes.isDepthTest && !isOnTop
         drawable.enableDepthWrite = true
+        drawable.isAboveClouds = isAboveClouds
 
         // Enqueue a drawable for processing on the OpenGL thread, ordered by what the depth test compares.
         val orderSq = if (isAlwaysOnTop || rc.globe.is2D) renderData.cameraDistanceSq
