@@ -37,6 +37,8 @@ open class DrawableMesh protected constructor(): Drawable, SightlineOccluder, Sh
         }
     }
 
+    override val cloudStencil get() = if (drawState.enableDepthWrite) CloudStencil.CLEAR else CloudStencil.KEEP
+
     override fun recycle() {
         drawState.reset()
         normalsBuffer = null

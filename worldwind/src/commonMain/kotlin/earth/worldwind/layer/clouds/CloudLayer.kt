@@ -137,8 +137,12 @@ open class CloudLayer : AbstractLayer("Clouds") {
         drawable.extinction = density.coerceAtLeast(0f)
         drawable.quality = quality
         drawable.downscale = (quality.raySize * rc.densityFactor).roundToInt().coerceAtLeast(1)
-        // After the terrain and the sky, before the shapes.
+        // The march after the terrain and the sky, before the shapes; the composite after the shapes, so the clouds cover
+        // what lies behind them except what keeps them off by stencil, such as placemarks and labels.
         rc.offerSurfaceDrawable(drawable, Double.POSITIVE_INFINITY)
+        val composite = DrawableCloudsComposite.obtain(rc.getDrawablePool(DrawableCloudsComposite.KEY))
+        composite.clouds = drawable
+        rc.offerShapeDrawable(composite, DrawableCloudsComposite.AFTER_DISTANCE_SHAPES)
     }
 
     /**

@@ -21,6 +21,8 @@ open class DrawableLines protected constructor(): Drawable {
     var opacity = 1.0f
     var lineWidth = 1f
     var enableDepthTest = true
+    /** Whether the clouds leave these lines visible over them (see [CloudStencil.MARK]). */
+    var isAboveClouds = false
     var program: TriangleShaderProgram? = null
     private var pool: Pool<DrawableLines>? = null
 
@@ -35,7 +37,10 @@ open class DrawableLines protected constructor(): Drawable {
         }
     }
 
+    override val cloudStencil get() = if (isAboveClouds) CloudStencil.MARK else CloudStencil.CLEAR
+
     override fun recycle() {
+        isAboveClouds = false
         program = null
         pool?.release(this)
         pool = null

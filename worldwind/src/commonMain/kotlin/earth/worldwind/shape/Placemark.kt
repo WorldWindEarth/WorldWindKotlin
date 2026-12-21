@@ -103,6 +103,11 @@ open class Placemark @JvmOverloads constructor(
      */
     var isAlwaysOnTop = false
     /**
+     * Indicates whether this placemark stays visible over the clouds of a cloud layer. When false, a cloud in front of it
+     * covers it as it covers other shapes. Terrain and nearer shapes hide it either way.
+     */
+    var isAboveClouds = true
+    /**
      * The amount of rotation to apply to the image, measured clockwise and relative to this placemark's
      * [Placemark.imageRotationReference].
      */
@@ -486,6 +491,7 @@ open class Placemark @JvmOverloads constructor(
         drawable.texture = activeTexture
         drawable.enableDepthTest = activeAttributes.isDepthTest
         drawable.enableDepthWrite = true
+        drawable.isAboveClouds = isAboveClouds
     }
 
     /**
@@ -512,6 +518,7 @@ open class Placemark @JvmOverloads constructor(
         drawable.texture = labelTexture
         drawable.enableDepthTest = activeAttributes.labelAttributes.isDepthTest
         drawable.enableDepthWrite = true
+        drawable.isAboveClouds = isAboveClouds
     }
 
     /**
@@ -586,6 +593,7 @@ open class Placemark @JvmOverloads constructor(
         drawable.opacity = if (rc.isPickMode) 1f else rc.currentLayer.opacity
         drawable.lineWidth = activeAttributes.leaderAttributes.outlineWidth
         drawable.enableDepthTest = activeAttributes.leaderAttributes.isDepthTest
+        drawable.isAboveClouds = isAboveClouds
     }
 
     /**
