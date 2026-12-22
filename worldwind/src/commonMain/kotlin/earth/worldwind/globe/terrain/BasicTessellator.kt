@@ -28,6 +28,11 @@ open class BasicTessellator: Tessellator, TileFactory {
      */
     var detailControl = 20.0
     /**
+     * Depth of the terrain skirts, which hide the cracks between tiles of different levels, in grid cells of each tile.
+     * Deeper skirts hide the cracks on steeper terrain, but cost fill rate when the view is towards the horizon.
+     */
+    var skirtDepth = TerrainTile.DEFAULT_SKIRT_DEPTH
+    /**
      * Memory cache for this tessellator's subdivision tiles. Each entry contains an array of four terrain tiles
      * corresponding to the subdivision of the group's common parent tile. The cache is configured to hold 300 groups, a
      * number tuned to store the tiles needed to navigate a small region, given the tessellator's first level tile delta
@@ -103,6 +108,7 @@ open class BasicTessellator: Tessellator, TileFactory {
 
     protected open fun addTile(rc: RenderContext, tile: TerrainTile) {
         // Prepare the terrain tile and add it.
+        tile.skirtDepth = skirtDepth
         tile.prepare(rc)
         currentTiles.add(tile)
         currentSector.union(tile.sector)
