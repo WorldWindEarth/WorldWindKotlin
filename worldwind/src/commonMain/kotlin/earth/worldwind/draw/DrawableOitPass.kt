@@ -64,6 +64,7 @@ internal class DrawableOitPass private constructor() : Drawable {
             drawChildren(dc)
             return
         }
+        val wasOitSupported = dc.capabilities.isOitSupported
         try {
             dc.gl.drawBuffers(DRAW_BUFFERS)
             // Accumulation clears to (0, 0, 0, 1): no colour, revealage 1. The weight sum lives in the second target's
@@ -79,8 +80,9 @@ internal class DrawableOitPass private constructor() : Drawable {
             dc.gl.depthMask(true)
             dc.bindFramebuffer(scene.getFramebufferName(dc))
         }
-        if (!composite(dc, program, oit)) {
-            // The accumulated result cannot be composited: draw the children again, directly and back to front, rather
+        if (wasOitSupported && !dc.capabilities.isOitSupported || !composite(dc, program, oit)) {
+            // An OIT program failed to build while the children drew, leaving their accumulation incomplete, or the
+            // accumulated result cannot be composited: draw the children again, directly and back to front, rather
             // than lose the frame's translucent content.
             children.sortDrawables()
             drawChildren(dc)
