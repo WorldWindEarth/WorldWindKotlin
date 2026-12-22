@@ -1,6 +1,7 @@
 package earth.worldwind.shape.analytic
 
 import earth.worldwind.PickedObject
+import earth.worldwind.draw.DrawContext
 import earth.worldwind.draw.DrawableSurfaceTexture
 import earth.worldwind.geom.AltitudeMode
 import earth.worldwind.geom.Matrix3
@@ -11,11 +12,17 @@ import earth.worldwind.render.AbstractSurfaceRenderable
 import earth.worldwind.render.Color
 import earth.worldwind.render.RenderContext
 import earth.worldwind.render.Texture
-import earth.worldwind.render.image.RgbaTexture
 import earth.worldwind.render.program.SurfaceTextureProgram
 import earth.worldwind.shape.Path
 import earth.worldwind.shape.PathType
 import earth.worldwind.shape.ShapeAttributes
+import earth.worldwind.util.Logger.ERROR
+import earth.worldwind.util.Logger.logMessage
+import earth.worldwind.util.kgl.GL_RGBA
+import earth.worldwind.util.kgl.GL_TEXTURE_2D
+import earth.worldwind.util.kgl.GL_UNPACK_ALIGNMENT
+import earth.worldwind.util.kgl.GL_UNSIGNED_BYTE
+import kotlin.concurrent.Volatile
 import kotlin.jvm.JvmOverloads
 import kotlin.jvm.JvmStatic
 
@@ -78,6 +85,10 @@ open class AnalyticSurface @JvmOverloads constructor(
         private set
     private val colorKey = Any()
     private val shadowKey = Any()
+    /** The last colour texture handed out, kept to put back in the cache if the cache let it go. */
+    private var colorTexture: GridTexture? = null
+    /** The last shadow texture handed out, as [colorTexture]. */
+    private var shadowTexture: GridTexture? = null
     private val drapedSurface = GridSurface(isShadow = false)
     private val shadowSurface = GridSurface(isShadow = true).apply { isPickEnabled = false }
     private var drapedOutline: Path? = null
@@ -108,13 +119,21 @@ open class AnalyticSurface @JvmOverloads constructor(
         }
     }
 
-    /** Colour texture of the grid, or of its shadow: rebuilt after the colours change. */
+    /**
+     * Colour texture of the grid, or of its shadow. One texture serves every version of the colours: new colours are
+     * uploaded into it in place, so a frame still waiting to be drawn never holds a texture that a newer frame has
+     * replaced. Each grid size has its own cache entry, so new dimensions leave the old texture to age out of the cache
+     * instead of releasing it under a frame that still holds it. A texture the cache let go is put back: a frame that
+     * still holds it makes it again from its pixels, and the cache then owns that GL texture again.
+     */
     internal fun gridTexture(rc: RenderContext, isShadow: Boolean): Texture {
-        val key = if (isShadow) shadowKey else colorKey
-        (rc.renderResourceCache[key] as? GridTexture)?.takeIf { it.version == colorVersion }?.let { return it }
-
-        val texture = GridTexture(gridRgba(isShadow), width, height, colorVersion)
-        rc.renderResourceCache.put(key, texture, texture.byteCount)
+        val key = GridKey(if (isShadow) shadowKey else colorKey, width, height)
+        val last = if (isShadow) shadowTexture else colorTexture
+        val texture = rc.renderResourceCache[key] as? GridTexture
+            ?: (last?.takeIf { it.width == width && it.height == height } ?: GridTexture(width, height))
+                .also { rc.renderResourceCache.put(key, it, it.byteCount) }
+        if (isShadow) shadowTexture = texture else colorTexture = texture
+        if (texture.version != colorVersion) texture.update(gridRgba(isShadow), colorVersion)
         return texture
     }
 
@@ -245,11 +264,93 @@ open class AnalyticSurface @JvmOverloads constructor(
         return rgba
     }
 
-    /** One grid's colours; [version] tells a cached texture from a stale one. */
-    private class GridTexture(rgba: ByteArray, width: Int, height: Int, val version: Int) :
-        RgbaTexture(rgba, width, height) {
+    /** The cache key of one grid texture: its surface's colour or shadow key and the grid size. */
+    private data class GridKey(val owner: Any, val width: Int, val height: Int)
+
+    /**
+     * One grid's colours, premultiplied, top row first. The render thread hands it new colours with [update]; the GL
+     * thread uploads them in place the next time it binds the texture. It keeps its pixels, so the GL thread can always
+     * make the texture again with them.
+     */
+    private class GridTexture(width: Int, height: Int) : Texture(width, height, GL_RGBA, GL_UNSIGNED_BYTE) {
+        /** The colours to show, written on the render thread before [version]. */
+        @Volatile
+        private var pixels: ByteArray? = null
+        /** The version of [pixels]: [AnalyticSurface]'s colour version, -1 before the first [update]. */
+        @Volatile
+        var version = -1
+            private set
+        /** The version in the GL texture; GL thread only. */
+        private var uploadedVersion = -1
+
         init {
             generateMipmaps = false
+            coordTransform.setToVerticalFlip()
+        }
+
+        /** Takes the colours of [version]. Render thread. */
+        fun update(rgba: ByteArray, version: Int) {
+            pixels = premultiply(rgba)
+            this.version = version
+        }
+
+        override fun bindTexture(dc: DrawContext): Boolean {
+            if (!super.bindTexture(dc) || isUploadFailed) return false
+            // Read the version before the pixels: the render thread writes them the other way round, so the pixels are
+            // at least that new, and a newer version than the one recorded only uploads them again.
+            val version = version
+            if (version != uploadedVersion) {
+                val pixels = pixels ?: return true
+                if (!upload(dc) { dc.gl.texSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, format, type, pixels) }) {
+                    return false
+                }
+                uploadedVersion = version
+            }
+            return true
+        }
+
+        override fun allocTexImage(dc: DrawContext) {
+            val version = version
+            val pixels = pixels
+            if (upload(dc) { dc.gl.texImage2D(GL_TEXTURE_2D, 0, format, width, height, 0, format, type, pixels) }) {
+                uploadedVersion = if (pixels != null) version else -1
+            }
+        }
+
+        /** Keeps the pixels, so a frame queued before the release makes the texture again with them. */
+        override fun release(dc: DrawContext) {
+            super.release(dc)
+            uploadedVersion = -1
+        }
+
+        /** Runs an upload; a failed one is logged and fails the texture, so the frame draws on without it. */
+        private inline fun upload(dc: DrawContext, block: () -> Unit): Boolean {
+            dc.gl.pixelStorei(GL_UNPACK_ALIGNMENT, 1)
+            return try {
+                block()
+                true
+            } catch (e: Exception) {
+                logMessage(ERROR, "AnalyticSurface", "upload", "Exception uploading the grid colours", e)
+                onUploadFailed()
+                false
+            } finally {
+                dc.gl.pixelStorei(GL_UNPACK_ALIGNMENT, 4)
+            }
+        }
+
+        private companion object {
+            /** The engine blends premultiplied colours. */
+            fun premultiply(rgba: ByteArray): ByteArray {
+                for (i in 0 until rgba.size / 4) {
+                    val k = i * 4
+                    val a = rgba[k + 3].toInt() and 0xFF
+                    if (a == 0xFF) continue
+                    rgba[k] = ((rgba[k].toInt() and 0xFF) * a / 255).toByte()
+                    rgba[k + 1] = ((rgba[k + 1].toInt() and 0xFF) * a / 255).toByte()
+                    rgba[k + 2] = ((rgba[k + 2].toInt() and 0xFF) * a / 255).toByte()
+                }
+                return rgba
+            }
         }
     }
 
