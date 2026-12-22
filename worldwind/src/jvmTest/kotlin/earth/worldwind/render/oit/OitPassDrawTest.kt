@@ -6,6 +6,7 @@ import earth.worldwind.draw.Drawable
 import earth.worldwind.draw.OVER_CLOUDS_BIT
 import earth.worldwind.draw.beginCloudStencil
 import earth.worldwind.draw.DrawableOitPass
+import earth.worldwind.draw.GlCapabilities
 import earth.worldwind.render.program.BasicShaderProgram
 import earth.worldwind.render.program.OitCompositeProgram
 import earth.worldwind.util.BasicPool
@@ -17,6 +18,8 @@ import io.mockk.verify
 import io.mockk.verifyOrder
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /** Draws the order-independent transparency pass with a stub GL and checks the state it leaves behind. */
 class OitPassDrawTest {
@@ -97,6 +100,47 @@ class OitPassDrawTest {
 
         verify { gl.stencilFunc(GL_ALWAYS, OVER_CLOUDS_BIT, 0xFF) }
         verify { gl.stencilFunc(GL_ALWAYS, 0, 0xFF) }
+    }
+
+    @Test
+    fun anOitVariantThatFailsToLinkReportsThePassUnsupported() {
+        val failing = mockk<Kgl>(relaxed = true) {
+            every { createShader(any()) } returns KglShader(1)
+            every { createProgram() } returns KglProgram(1)
+            every { getShaderParameteri(any(), any()) } returns GL_TRUE
+            every { getProgramParameteri(any(), any()) } returns GL_FALSE
+        }
+        val base = DrawContext(failing).apply { capabilities = GlCapabilities(isOitSupported = true) }
+        assertFalse(BasicShaderProgram().useProgram(base))
+        assertTrue(base.capabilities.isOitSupported, "only the OIT variant turns the pass off")
+
+        val dc = DrawContext(failing).apply { capabilities = GlCapabilities(isOitSupported = true) }
+        assertFalse(checkNotNull(BasicShaderProgram().oitVariant).useProgram(dc))
+        assertFalse(dc.capabilities.isOitSupported)
+    }
+
+    @Test
+    fun aPassWhoseProgramFailsWhileDrawingDrawsItsChildrenDirectlyInstead() {
+        val dc = DrawContext(gl)
+        dc.capabilities = GlCapabilities(isOitSupported = true)
+        assert(dc.oitTargets.ensure(dc, 64, 64))
+        assert(checkNotNull(dc.oitTargets.scene).bindFramebuffer(dc))
+        dc.oitProgram = OitCompositeProgram()
+        val drawnInPass = mutableListOf<Boolean>()
+        val failing = mockk<Drawable>(relaxed = true) {
+            every { cloudStencil } returns CloudStencil.KEEP
+            every { draw(any()) } answers {
+                drawnInPass += dc.isOitPass
+                // What a failed OIT variant does (see AbstractShaderProgram.useProgram).
+                if (dc.isOitPass) dc.capabilities = dc.capabilities.copy(isOitSupported = false)
+            }
+        }
+        clearMocks(gl, answers = false)
+
+        passOf(failing).draw(dc)
+
+        assertEquals(listOf(true, false), drawnInPass)
+        verify(exactly = 0) { gl.drawArrays(GL_TRIANGLE_STRIP, 0, 4) } // no composite of the incomplete accumulation
     }
 
     @Test

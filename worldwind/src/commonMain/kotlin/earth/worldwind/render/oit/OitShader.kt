@@ -44,10 +44,10 @@ internal object OitShader {
 
         float wwOitWeight() {
             highp float ndcZ = gl_FragCoord.z * 2.0 - 1.0;
-            highp float distance = $DEPTH_UNIFORM.z > 0.5
+            highp float eyeDistance = $DEPTH_UNIFORM.z > 0.5
                 ? abs((ndcZ - $DEPTH_UNIFORM.y) / $DEPTH_UNIFORM.x)
                 : $DEPTH_UNIFORM.y / (ndcZ + $DEPTH_UNIFORM.x);
-            highp float d = max(distance, 0.0) * $DEPTH_UNIFORM.w;
+            highp float d = max(eyeDistance, 0.0) * $DEPTH_UNIFORM.w;
             /* Nearer fragments dominate the average; the clamp keeps the sums inside half-float range. */
             return clamp(10.0 / (1e-5 + d * d * d), $MIN_WEIGHT, $MAX_WEIGHT);
         }

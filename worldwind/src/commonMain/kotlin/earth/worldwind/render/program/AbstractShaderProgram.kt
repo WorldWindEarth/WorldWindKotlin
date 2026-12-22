@@ -78,6 +78,10 @@ abstract class AbstractShaderProgram: RenderResource {
             // Compile and link the GLSL program sources.
             buildProgram(dc)
 
+            // An OIT variant is built once: if it fails, the pass cannot draw on this context. Report it unsupported,
+            // as OitTargets.ensure does, so the engine stops routing translucent drawables to the pass.
+            if (isOitVariant && !program.isValid()) dc.capabilities = dc.capabilities.copy(isOitSupported = false)
+
             // Free memory, occupied by program sources
             programSources = emptyArray()
 
