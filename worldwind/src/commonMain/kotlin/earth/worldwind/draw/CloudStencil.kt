@@ -9,8 +9,11 @@ import earth.worldwind.util.kgl.GL_STENCIL_TEST
 /**
  * Bit 6 of the stencil byte: "the clouds' composite leaves this pixel alone". Set by the drawables that stay visible
  * over the clouds, such as placemarks and labels, where they pass the depth test, and cleared by the opaque drawables
- * drawn over them later. Bit 7 is [GROUND_COVERED_BIT]. Bits 0..6 also hold 3D Tiles subtree ids during the surface
- * group, so the clouds clear this bit once the surface group is drawn, before any drawable sets it.
+ * drawn over them later.
+ *
+ * In a frame with clouds the stencil belongs to them from the end of the surface group: [beginCloudStencil] clears all
+ * of it, since only the surface group reads what it held before ([GROUND_COVERED_BIT] and the 3D Tiles subtree ids).
+ * Drawables after the surface group find neither.
  */
 const val OVER_CLOUDS_BIT = 0x40
 
@@ -29,31 +32,43 @@ enum class CloudStencil {
 }
 
 /**
- * Starts asking the drawables that follow for their [CloudStencil]: clears [OVER_CLOUDS_BIT] across the viewport. The
- * frame controller applies each drawable's state before drawing it until [endCloudStencil].
+ * Starts asking the drawables that follow for their [CloudStencil]: clears the whole stencil across the viewport (see
+ * [OVER_CLOUDS_BIT]). [DrawContext.pollDrawable] applies each drawable's state as it hands it out, until
+ * [endCloudStencil] or the end of the queue.
  */
 internal fun DrawContext.beginCloudStencil() {
-    gl.stencilMask(OVER_CLOUDS_BIT)
+    gl.stencilMask(0xFF)
     gl.clearStencil(0)
     gl.clear(GL_STENCIL_BUFFER_BIT)
-    gl.stencilMask(0xFF)
     isCloudStencilActive = true
     appliedCloudStencil = null
 }
 
 /**
- * Sets the stencil state for a drawable that is about to draw while the cloud stencil is active. The state stays until
- * a drawable asks for another one: no drawable at a camera distance changes the stencil state itself.
+ * Sets the whole stencil state for a drawable that is about to draw while the cloud stencil is active. Set in full for
+ * every drawable, since a drawable may leave the stencil in any state; code that changes it and then draws more of the
+ * same drawable puts it back with [restoreStencilState].
  */
 internal fun DrawContext.applyCloudStencil(stencil: CloudStencil) {
-    if (appliedCloudStencil == stencil) return
-    if (appliedCloudStencil == null) {
-        gl.enable(GL_STENCIL_TEST)
-        gl.stencilOp(GL_KEEP, GL_KEEP, GL_REPLACE)
-    }
+    gl.enable(GL_STENCIL_TEST)
+    gl.stencilOp(GL_KEEP, GL_KEEP, GL_REPLACE)
     gl.stencilFunc(GL_ALWAYS, if (stencil == CloudStencil.MARK) OVER_CLOUDS_BIT else 0, 0xFF)
     gl.stencilMask(if (stencil == CloudStencil.KEEP) 0x00 else OVER_CLOUDS_BIT)
     appliedCloudStencil = stencil
+}
+
+/**
+ * Puts the stencil state back after code changed it for its own use: the default WorldWind state, or the state of the
+ * drawable being drawn while the cloud stencil is active.
+ */
+internal fun DrawContext.restoreStencilState() {
+    gl.disable(GL_STENCIL_TEST)
+    gl.stencilFunc(GL_ALWAYS, 0, 0xFF)
+    gl.stencilOp(GL_KEEP, GL_KEEP, GL_KEEP)
+    gl.stencilMask(0xFF)
+    val stencil = appliedCloudStencil ?: return
+    appliedCloudStencil = null
+    applyCloudStencil(stencil)
 }
 
 /** Stops asking drawables for their [CloudStencil] and restores the default WorldWind stencil state. */

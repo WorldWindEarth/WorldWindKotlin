@@ -515,9 +515,8 @@ class CloudLayerRenderTest {
 
         assertTrue(dc.isCloudStencilActive)
         verifyOrder {
-            gl.stencilMask(OVER_CLOUDS_BIT)
-            gl.clear(GL_STENCIL_BUFFER_BIT)
             gl.stencilMask(0xFF)
+            gl.clear(GL_STENCIL_BUFFER_BIT)
         }
         clearMocks(gl, answers = false)
         dc.applyCloudStencil(CloudStencil.MARK)

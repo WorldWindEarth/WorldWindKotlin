@@ -5,6 +5,7 @@ import earth.worldwind.draw.Drawable
 import earth.worldwind.draw.OVER_CLOUDS_BIT
 import earth.worldwind.draw.beginCloudStencil
 import earth.worldwind.draw.endCloudStencil
+import earth.worldwind.draw.restoreStencilState
 import earth.worldwind.geom.Matrix4
 import earth.worldwind.geom.Vec3
 import earth.worldwind.layer.atmosphere.scattering.AtmosphereSpace
@@ -247,10 +248,7 @@ internal class DrawableClouds private constructor() : Drawable {
             dc.gl.stencilFunc(GL_EQUAL, 0, OVER_CLOUDS_BIT)
             dc.gl.stencilMask(0x00)
             composite(dc, compositeProgram, target)
-            // Restore the default WorldWind OpenGL state.
-            dc.gl.disable(GL_STENCIL_TEST)
-            dc.gl.stencilFunc(GL_ALWAYS, 0, 0xFF)
-            dc.gl.stencilMask(0xFF)
+            dc.restoreStencilState()
         }
         // The tables, the target and the composite program took texture units the shadow cascades are bound to.
         dc.lastShadowTextureBindStamp = -1L

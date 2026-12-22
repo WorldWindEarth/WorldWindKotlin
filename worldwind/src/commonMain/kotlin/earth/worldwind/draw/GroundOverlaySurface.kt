@@ -4,7 +4,6 @@ import earth.worldwind.geom.Matrix4
 import earth.worldwind.geom.Vec3
 import earth.worldwind.render.Texture
 import earth.worldwind.render.program.SurfaceOverlayProgram
-import earth.worldwind.util.kgl.GL_ALWAYS
 import earth.worldwind.util.kgl.GL_KEEP
 import earth.worldwind.util.kgl.GL_STENCIL_TEST
 import earth.worldwind.util.kgl.GL_TEXTURE0
@@ -67,9 +66,7 @@ internal fun drawSurfaceOverlayOnMeshes(dc: DrawContext, terrain: DrawableTerrai
         }
     } finally {
         if (active) {
-            dc.gl.disable(GL_STENCIL_TEST)
-            dc.gl.stencilFunc(GL_ALWAYS, 0, 0xFF)
-            dc.gl.stencilMask(0xFF)
+            dc.restoreStencilState()
             dc.gl.depthMask(true)
             dc.gl.enableVertexAttribArray(1)
             dc.gl.enableVertexAttribArray(2)
