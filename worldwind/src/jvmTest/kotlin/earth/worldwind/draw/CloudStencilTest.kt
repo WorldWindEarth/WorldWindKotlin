@@ -146,6 +146,20 @@ class CloudStencilTest {
     }
 
     @Test
+    fun shapesAndMeshesWithoutDepthTestStayOverTheClouds() {
+        val shape = DrawableShape.obtain(earth.worldwind.util.BasicPool())
+        val mesh = DrawableMesh.obtain(earth.worldwind.util.BasicPool())
+        for (state in listOf(shape.drawState, mesh.drawState)) {
+            state.enableDepthTest = false
+            state.enableDepthWrite = true
+        }
+        assertEquals(CloudStencil.MARK, shape.cloudStencil)
+        assertEquals(CloudStencil.MARK, mesh.cloudStencil)
+        shape.drawState.enableDepthWrite = false
+        assertEquals(CloudStencil.MARK, shape.cloudStencil)
+    }
+
+    @Test
     fun screenTexturesMarkOnlyWhenAboveTheClouds() {
         val texture = DrawableScreenTexture.obtain(earth.worldwind.util.BasicPool())
         assertEquals(CloudStencil.CLEAR, texture.cloudStencil)

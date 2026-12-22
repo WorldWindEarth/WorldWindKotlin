@@ -31,7 +31,12 @@ open class DrawableShape protected constructor(): Drawable, SightlineOccluder, S
         }
     }
 
-    override val cloudStencil get() = if (drawState.enableDepthWrite) CloudStencil.CLEAR else CloudStencil.KEEP
+    // Without the depth test a shape is drawn over all that drew before it, so the clouds after it must not cover it.
+    override val cloudStencil get() = when {
+        !drawState.enableDepthTest -> CloudStencil.MARK
+        drawState.enableDepthWrite -> CloudStencil.CLEAR
+        else -> CloudStencil.KEEP
+    }
 
     override fun recycle() {
         drawState.reset()
