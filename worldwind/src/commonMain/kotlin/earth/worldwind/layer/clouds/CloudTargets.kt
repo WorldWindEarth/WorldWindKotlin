@@ -22,6 +22,11 @@ internal class CloudTarget(val width: Int, val height: Int) {
         setTexParameter(GL_TEXTURE_MIN_FILTER, GL_NEAREST)
         setTexParameter(GL_TEXTURE_MAG_FILTER, GL_NEAREST)
     }
+    /**
+     * The clouds whose terrain depth [terrainDepth] holds from their shadows in this frame, so their march need not draw
+     * it again; null when no clouds drew it since, or when other clouds drew into the target after them.
+     */
+    var terrainDepthOwner: Any? = null
     private val framebuffer = Framebuffer()
     private val shadowFramebuffer = Framebuffer()
     private var isShadowAttached = false

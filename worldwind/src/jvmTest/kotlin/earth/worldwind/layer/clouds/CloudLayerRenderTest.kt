@@ -85,7 +85,7 @@ class CloudLayerRenderTest {
     @AfterTest
     fun forgetCalls() = clearMocks(gl)
 
-    /** Marches the clouds, as the end of the surface group does, then composites them, as after the shapes. */
+    /** Draws the clouds' shadows, as the end of the surface group does, then marches and composites them, as after the shapes. */
     private fun drawClouds() {
         val drawables = render()
         drawables.filterIsInstance<DrawableClouds>().single().draw(dc)
@@ -506,7 +506,7 @@ class CloudLayerRenderTest {
     }
 
     @Test
-    fun theMarchClearsTheOverCloudsBitAndTheCompositeLeavesTheMarkedPixels() {
+    fun theSurfaceGroupClearsTheOverCloudsBitAndTheCompositeLeavesTheMarkedPixels() {
         val drawables = readyClouds()
         val clouds = drawables.filterIsInstance<DrawableClouds>().single()
         val composite = drawables.filterIsInstance<DrawableCloudsComposite>().single()
@@ -533,6 +533,74 @@ class CloudLayerRenderTest {
             gl.stencilFunc(GL_ALWAYS, 0, 0xFF)
             gl.stencilMask(0xFF)
         }
+    }
+
+    @Test
+    fun cloudsAreMarchedOnlyAfterTheShapes() {
+        val drawables = readyClouds()
+        var strips = 0
+        every { gl.drawArrays(GL_TRIANGLE_STRIP, 0, 4) } answers { strips++ }
+
+        drawables.filterIsInstance<DrawableClouds>().single().draw(dc)
+        assertEquals(0, strips)
+        verify(exactly = 0) { gl.depthFunc(GL_ALWAYS) }
+
+        drawables.filterIsInstance<DrawableCloudsComposite>().single().draw(dc)
+        assertEquals(2, strips) // the march and the composite
+    }
+
+    @Test
+    fun twoLayersEachMarchIntoTheSharedTargetAndBlendItBeforeTheNextMarches() {
+        engine.layers.addLayer(CloudLayer().apply { bottomAltitude = 20e3; topAltitude = 25e3 })
+        val drawables = readyClouds()
+        val clouds = drawables.filterIsInstance<DrawableClouds>()
+        val composites = drawables.filterIsInstance<DrawableCloudsComposite>()
+        assertEquals(2, clouds.size)
+        clouds.forEach { it.draw(dc) }
+        clearMocks(gl, answers = false)
+
+        composites.forEach { it.draw(dc) }
+
+        verifyOrder {
+            gl.depthFunc(GL_ALWAYS) // the first layer's march
+            gl.depthMask(false) // its composite
+            gl.depthFunc(GL_ALWAYS) // the second layer's march
+            gl.depthMask(false) // its composite
+        }
+    }
+
+    @Test
+    fun aMarchDrawsTheTerrainDepthAgainOnlyWhenAnotherLayerDrewOverTheShadowsDepth() {
+        fun marchViewports(layers: Int): Int {
+            val drawables = readyClouds()
+            val viewports = mutableListOf<Pair<Int, Int>>()
+            drawables.filterIsInstance<DrawableClouds>().forEach { it.draw(dc) }
+            every { gl.viewport(0, 0, any(), any()) } answers { viewports += thirdArg<Int>() to arg<Int>(3) }
+            drawables.filterIsInstance<DrawableCloudsComposite>().forEach { it.draw(dc) }
+            assertEquals(layers, drawables.count { it is DrawableCloudsComposite })
+            return viewports.count { it == 267 to 200 }
+        }
+        assertEquals(1, marchViewports(1)) // the march reuses the depth of the shadows
+
+        engine.layers.addLayer(CloudLayer())
+        assertEquals(4, marchViewports(2)) // each layer draws the depth again and marches
+    }
+
+    @Test
+    fun aFrameDrawnAgainWithoutTheSurfacePartBlendsNoOldClouds() {
+        val drawables = readyClouds()
+        val clouds = drawables.filterIsInstance<DrawableClouds>().single()
+        val composite = drawables.filterIsInstance<DrawableCloudsComposite>().single()
+        clouds.draw(dc)
+        composite.draw(dc)
+        clearMocks(gl, answers = false)
+        dc.viewport.set(0, 0, 0, 0)
+
+        clouds.draw(dc)
+        composite.draw(dc)
+
+        verify(exactly = 0) { gl.drawArrays(any(), any(), any()) }
+        verify(exactly = 0) { gl.enable(GL_STENCIL_TEST) }
     }
 
     @Test
