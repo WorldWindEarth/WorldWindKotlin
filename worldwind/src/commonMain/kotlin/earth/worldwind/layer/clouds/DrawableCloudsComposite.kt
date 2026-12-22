@@ -6,8 +6,8 @@ import earth.worldwind.draw.Drawable
 import earth.worldwind.util.Pool
 
 /**
- * Blends the clouds that [DrawableClouds] marched earlier in the frame over everything drawn since, after every shape at
- * a camera distance and before the shapes on top of everything ([AFTER_DISTANCE_SHAPES]).
+ * Marches the clouds of a [DrawableClouds] and blends them over everything drawn since the surface group, after every
+ * shape at a camera distance and before the shapes on top of everything ([AFTER_DISTANCE_SHAPES]).
  */
 internal class DrawableCloudsComposite private constructor() : Drawable {
     var clouds: DrawableClouds? = null

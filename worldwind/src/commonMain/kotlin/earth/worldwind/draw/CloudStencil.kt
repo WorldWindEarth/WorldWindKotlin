@@ -16,10 +16,11 @@ const val OVER_CLOUDS_BIT = 0x40
 
 /**
  * What a drawable does to [OVER_CLOUDS_BIT] where it passes the depth test, in a frame whose clouds composite after the
- * shapes. Only drawables drawn between the clouds' march and their composite are asked: the shapes at a camera distance.
+ * shapes. Only drawables drawn between the end of the surface group and the clouds' composite are asked: the shapes at a
+ * camera distance.
  */
 enum class CloudStencil {
-    /** Set the bit: the clouds do not cover this drawable, wherever they are. */
+    /** Set the bit: the clouds do not cover this drawable, wherever they are. Also for drawables without depth test. */
     MARK,
     /** Clear the bit: this drawable hides whatever marked the pixel before it, and the clouds may cover it. */
     CLEAR,

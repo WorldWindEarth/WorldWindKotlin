@@ -16,9 +16,12 @@ import earth.worldwind.util.Pool
 import earth.worldwind.util.kgl.*
 
 /**
- * Draws the clouds into a target smaller than the viewport, or the next part of their noise texture while it is not
- * ready. The target goes over the frame later, when [DrawableCloudsComposite] draws after the shapes: whatever drew
- * before and lies behind a cloud is covered then, except where a drawable kept the clouds off ([OVER_CLOUDS_BIT]).
+ * Draws the clouds in two parts. At the end of the surface group, [draw] casts their shadows on the terrain, or draws the
+ * next part of their noise texture while it is not ready, and clears [OVER_CLOUDS_BIT] for the shapes. After the shapes,
+ * [drawComposite] marches the clouds into a target smaller than the viewport and blends it over the frame: whatever drew
+ * before and lies behind a cloud is covered then, except where a drawable kept the clouds off ([OVER_CLOUDS_BIT]). The
+ * march reads nothing of the frame, so it waits for the composite: every layer then marches into the one target of the
+ * window and blends it before the next layer marches into it.
  */
 internal class DrawableClouds private constructor() : Drawable {
     val view = ScatteringView()
@@ -45,8 +48,8 @@ internal class DrawableClouds private constructor() : Drawable {
     var downscale = 1
     /** The turn of the globe against the clouds that the wind has carried away. */
     val drift = Matrix4()
-    /** The target marched in this frame, for [DrawableCloudsComposite]; null until the march succeeds. */
-    private var marched: CloudTarget? = null
+    /** Whether [draw] cleared [OVER_CLOUDS_BIT] in this pass of the frame, so [drawComposite] may march and blend. */
+    private var isStencilCleared = false
     private val eye = Vec3()
     private val mvpMatrix = Matrix4()
     private val inverseMvpMatrix = Matrix4()
@@ -60,15 +63,16 @@ internal class DrawableClouds private constructor() : Drawable {
         shadowCompositeProgram = null
         tables = null
         noise = null
-        marched = null
+        isStencilCleared = false
         pool?.release(this)
         pool = null
     }
 
     override fun draw(dc: DrawContext) {
-        val program = program ?: return
+        // A window may draw a frame again: nothing of the pass before counts.
+        isStencilCleared = false
+        if (program == null || compositeProgram == null) return
         val terrainProgram = terrainProgram ?: return
-        if (compositeProgram == null) return
         val tables = tables ?: return
         val noise = noise ?: return
         val space = view.space ?: return
@@ -77,20 +81,26 @@ internal class DrawableClouds private constructor() : Drawable {
             noise.generate(dc)
             return
         }
-        if (dc.viewport.width <= 0 || dc.viewport.height <= 0) return
+        val target = obtainTarget(dc) ?: return
+        // The depth drawn for the shadows serves the march, unless another layer draws into the target in between.
+        target.terrainDepthOwner = null
+        if (shadowProgram != null && drawTerrainDepth(dc, terrainProgram, target)) {
+            target.terrainDepthOwner = this
+            if (castShadows(dc, tables, noise, space, target)) compositeShadows(dc, target)
+            // The tables and the target took texture units the shadow cascades are bound to once a frame.
+            dc.lastShadowTextureBindStamp = -1L
+        }
+        // The shapes that follow keep the clouds off the pixels they win, or give them back (see CloudStencil).
+        dc.beginCloudStencil()
+        isStencilCleared = true
+    }
+
+    /** The target of the viewport's size divided by [downscale], or null for an empty viewport. */
+    private fun obtainTarget(dc: DrawContext): CloudTarget? {
+        if (dc.viewport.width <= 0 || dc.viewport.height <= 0) return null
         val width = (dc.viewport.width + downscale - 1) / downscale
         val height = (dc.viewport.height + downscale - 1) / downscale
-        val target = CloudTarget.obtain(dc, width, height)
-        if (drawTerrainDepth(dc, terrainProgram, target)) {
-            if (castShadows(dc, tables, noise, space, target)) compositeShadows(dc, target)
-            if (march(dc, program, tables, noise, space, target)) {
-                marched = target
-                // The shapes that follow keep the clouds off the pixels they win, or give them back (see CloudStencil).
-                dc.beginCloudStencil()
-            }
-        }
-        // The tables and the target took texture units the shadow cascades are bound to once a frame.
-        dc.lastShadowTextureBindStamp = -1L
+        return CloudTarget.obtain(dc, width, height)
     }
 
     private fun drawTerrainDepth(dc: DrawContext, program: CloudTerrainProgram, target: CloudTarget): Boolean {
@@ -216,22 +226,33 @@ internal class DrawableClouds private constructor() : Drawable {
     }
 
     /**
-     * Blends the target marched in this frame over the frame, but not over the pixels a drawable marked with
-     * [OVER_CLOUDS_BIT] since the march. Does nothing when the march did not draw.
+     * Marches the clouds into the target and blends it over the frame, but not over the pixels a drawable marked with
+     * [OVER_CLOUDS_BIT] since [draw]. Does nothing when [draw] did not clear the bit in this pass.
      */
     fun drawComposite(dc: DrawContext) {
         dc.endCloudStencil()
-        val target = marched ?: return
-        val program = compositeProgram ?: return
-        dc.gl.enable(GL_STENCIL_TEST)
-        dc.gl.stencilFunc(GL_EQUAL, 0, OVER_CLOUDS_BIT)
-        dc.gl.stencilMask(0x00)
-        composite(dc, program, target)
-        // Restore the default WorldWind OpenGL state.
-        dc.gl.disable(GL_STENCIL_TEST)
-        dc.gl.stencilFunc(GL_ALWAYS, 0, 0xFF)
-        dc.gl.stencilMask(0xFF)
-        // The composite program took texture units the shadow cascades are bound to once a frame.
+        if (!isStencilCleared) return
+        isStencilCleared = false
+        val program = program ?: return
+        val terrainProgram = terrainProgram ?: return
+        val compositeProgram = compositeProgram ?: return
+        val tables = tables ?: return
+        val noise = noise ?: return
+        val space = view.space ?: return
+        val target = obtainTarget(dc) ?: return
+        val hasTerrainDepth = target.terrainDepthOwner === this || drawTerrainDepth(dc, terrainProgram, target)
+        target.terrainDepthOwner = null
+        if (hasTerrainDepth && march(dc, program, tables, noise, space, target)) {
+            dc.gl.enable(GL_STENCIL_TEST)
+            dc.gl.stencilFunc(GL_EQUAL, 0, OVER_CLOUDS_BIT)
+            dc.gl.stencilMask(0x00)
+            composite(dc, compositeProgram, target)
+            // Restore the default WorldWind OpenGL state.
+            dc.gl.disable(GL_STENCIL_TEST)
+            dc.gl.stencilFunc(GL_ALWAYS, 0, 0xFF)
+            dc.gl.stencilMask(0xFF)
+        }
+        // The tables, the target and the composite program took texture units the shadow cascades are bound to.
         dc.lastShadowTextureBindStamp = -1L
     }
 
