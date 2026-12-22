@@ -16,15 +16,15 @@ class CloudStencilTest {
     private val dc = DrawContext(gl)
 
     @Test
-    fun beginningClearsOnlyTheOverCloudsBit() {
+    fun beginningClearsTheWholeStencil() {
         dc.beginCloudStencil()
 
         verifyOrder {
-            gl.stencilMask(OVER_CLOUDS_BIT)
+            gl.stencilMask(0xFF)
             gl.clearStencil(0)
             gl.clear(GL_STENCIL_BUFFER_BIT)
-            gl.stencilMask(0xFF)
         }
+        verify(exactly = 0) { gl.stencilMask(OVER_CLOUDS_BIT) }
     }
 
     @Test
@@ -48,19 +48,24 @@ class CloudStencilTest {
 
         dc.applyCloudStencil(CloudStencil.KEEP)
         verify { gl.stencilMask(0x00) }
-        verify(exactly = 0) { gl.enable(GL_STENCIL_TEST) }
     }
 
     @Test
-    fun theSameStateTwiceCostsNoCalls() {
+    fun theSameStateIsSetInFullAgainAfterADrawableLeftTheStencilOff() {
         dc.beginCloudStencil()
-        dc.applyCloudStencil(CloudStencil.CLEAR)
+        dc.applyCloudStencil(CloudStencil.MARK)
+        // A drawable from outside the library turns the stencil test off when it is done.
+        dc.gl.disable(GL_STENCIL_TEST)
         clearMocks(gl, answers = false)
 
-        dc.applyCloudStencil(CloudStencil.CLEAR)
+        dc.applyCloudStencil(CloudStencil.MARK)
 
-        verify(exactly = 0) { gl.stencilFunc(any(), any(), any()) }
-        verify(exactly = 0) { gl.stencilMask(any()) }
+        verifyOrder {
+            gl.enable(GL_STENCIL_TEST)
+            gl.stencilOp(GL_KEEP, GL_KEEP, GL_REPLACE)
+            gl.stencilFunc(GL_ALWAYS, OVER_CLOUDS_BIT, 0xFF)
+            gl.stencilMask(OVER_CLOUDS_BIT)
+        }
     }
 
     @Test
@@ -124,6 +129,37 @@ class CloudStencilTest {
         verify { gl.stencilFunc(GL_ALWAYS, 0, 0xFF) }
         verify { gl.stencilOp(GL_KEEP, GL_KEEP, GL_KEEP) }
         verify { gl.stencilMask(0xFF) }
+    }
+
+    @Test
+    fun stencilStateChangedWhileADrawableDrawsComesBackToItsCloudState() {
+        dc.beginCloudStencil()
+        dc.applyCloudStencil(CloudStencil.MARK)
+        // Terrain drawn by the drawable tests the ground coverage and turns the stencil test off after.
+        dc.gl.stencilFunc(GL_EQUAL, 0, GROUND_COVERED_BIT)
+        clearMocks(gl, answers = false)
+
+        dc.restoreStencilState()
+
+        verifyOrder {
+            gl.disable(GL_STENCIL_TEST)
+            gl.enable(GL_STENCIL_TEST)
+            gl.stencilOp(GL_KEEP, GL_KEEP, GL_REPLACE)
+            gl.stencilFunc(GL_ALWAYS, OVER_CLOUDS_BIT, 0xFF)
+            gl.stencilMask(OVER_CLOUDS_BIT)
+        }
+        assertEquals(CloudStencil.MARK, dc.appliedCloudStencil)
+    }
+
+    @Test
+    fun restoringWithoutCloudsLeavesTheDefaultState() {
+        dc.restoreStencilState()
+
+        verify { gl.disable(GL_STENCIL_TEST) }
+        verify { gl.stencilFunc(GL_ALWAYS, 0, 0xFF) }
+        verify { gl.stencilOp(GL_KEEP, GL_KEEP, GL_KEEP) }
+        verify { gl.stencilMask(0xFF) }
+        verify(exactly = 0) { gl.enable(any()) }
     }
 
     @Test

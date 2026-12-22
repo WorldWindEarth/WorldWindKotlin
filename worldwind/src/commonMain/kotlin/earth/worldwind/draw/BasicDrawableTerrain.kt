@@ -7,7 +7,6 @@ import earth.worldwind.geom.Vec3
 import earth.worldwind.globe.Globe
 import earth.worldwind.render.buffer.BufferObject
 import earth.worldwind.util.Pool
-import earth.worldwind.util.kgl.GL_ALWAYS
 import earth.worldwind.util.kgl.GL_EQUAL
 import earth.worldwind.util.kgl.GL_FLOAT
 import earth.worldwind.util.kgl.GL_KEEP
@@ -116,11 +115,8 @@ open class BasicDrawableTerrain protected constructor(): DrawableTerrain {
                 GL_UNSIGNED_SHORT, triStripElementRange.lower * 2
             )
         } finally {
-            if (mask) {
-                dc.gl.disable(GL_STENCIL_TEST)
-                dc.gl.stencilFunc(GL_ALWAYS, 0, 0xFF)
-                dc.gl.stencilMask(0xFF)
-            }
+            // Shapes after the surface group draw terrain too, in a cloud stencil state that must come back.
+            if (mask) dc.restoreStencilState()
         }
         return true
     }

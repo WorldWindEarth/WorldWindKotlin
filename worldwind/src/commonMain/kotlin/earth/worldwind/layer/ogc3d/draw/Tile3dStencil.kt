@@ -2,6 +2,7 @@ package earth.worldwind.layer.ogc3d.draw
 
 import earth.worldwind.draw.DrawContext
 import earth.worldwind.draw.GROUND_COVERED_BIT
+import earth.worldwind.draw.restoreStencilState
 import earth.worldwind.util.kgl.GL_ALWAYS
 import earth.worldwind.util.kgl.GL_EQUAL
 import earth.worldwind.util.kgl.GL_KEEP
@@ -54,10 +55,5 @@ internal fun applyTileOverlayStencilFunc(dc: DrawContext, isFallback: Boolean, s
     }
 }
 
-/** Restore stencil state to defaults. */
-internal fun clearTileStencilState(dc: DrawContext) {
-    dc.gl.disable(GL_STENCIL_TEST)
-    dc.gl.stencilFunc(GL_ALWAYS, 0, 0xFF)
-    dc.gl.stencilOp(GL_KEEP, GL_KEEP, GL_KEEP)
-    dc.gl.stencilMask(0xFF)
-}
+/** Restore stencil state to defaults, or to the cloud stencil state of the drawable being drawn. */
+internal fun clearTileStencilState(dc: DrawContext) = dc.restoreStencilState()
