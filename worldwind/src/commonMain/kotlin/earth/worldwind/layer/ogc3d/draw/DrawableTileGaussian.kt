@@ -64,7 +64,7 @@ open class DrawableTileGaussian protected constructor() : Drawable, ShadowCaster
     var splatSizeMultiplier: Float = 1f
 
     /** See [earth.worldwind.layer.ogc3d.Ogc3dTilesLayer.gaussianMinAlpha]. */
-    var minAlpha: Float = 0.01f
+    var minAlpha: Float = 0.05f
 
     /** Unique pick-ID RGBA emitted by the pick-mode fragment shader on the splat core. Set
      *  on pick frames in `enqueueGaussianDrawable` alongside the matching `offerPickedObject`. */
@@ -191,7 +191,8 @@ open class DrawableTileGaussian protected constructor() : Drawable, ShadowCaster
         if (!shadowMode.castsShadows) return
         val content = content ?: return
         val centers = centers ?: return
-        val splatCount = content.splatCount
+        // Only the splats the colour pass draws cast shadows: those above the alpha cutoff, stored first.
+        val splatCount = content.visibleSplatCount(minAlpha)
         if (splatCount <= 0) return
         if (!centers.bindBuffer(dc)) return
         // Bake the position dequant into the model matrix so the cascade depth shader (which

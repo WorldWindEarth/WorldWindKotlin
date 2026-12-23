@@ -184,8 +184,11 @@ open class Ogc3dTilesLayer(
     var splatSizeMultiplier: Float = 1f
 
     /** Per-fragment Gaussian-alpha discard threshold; raise to trim the soft splat fringe
-     *  and cut blend-ROP fillrate. */
-    var gaussianMinAlpha: Float = 0.01f
+     *  and cut blend-ROP fillrate. It also shrinks each splat's sprite (its radius is fitted to
+     *  this cutoff), and splats whose own alpha is at or below it are not drawn at all, nor cast
+     *  shadows. The default 0.05 drops such faint splats, which some scenes use for haze and
+     *  fine detail; lower it, down to 0.01, for those and for very sparse scenes. */
+    var gaussianMinAlpha: Float = 0.05f
 
     /** Gaussian-splat offscreen render scale in (0, 1]. Values < 1 draw all splat tiles into
      *  a reduced-resolution target and composite-upsample — splat rendering is blended-fill

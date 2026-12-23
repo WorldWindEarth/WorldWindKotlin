@@ -66,7 +66,7 @@ class Ogc3dTilesGaussianProgram : AbstractShaderProgram() {
     private var focalLengthPixels = 1f
     private var splatSizeMultiplier = 1f
     private var maxPointSize = 256f
-    private var minAlpha = 0.01f
+    private var minAlpha = 0.05f
     private var qPosCenterX = 0f; private var qPosCenterY = 0f; private var qPosCenterZ = 0f
     private var qPosHalfRangeX = 0f; private var qPosHalfRangeY = 0f; private var qPosHalfRangeZ = 0f
     private var pickMode = false
@@ -159,7 +159,7 @@ class Ogc3dTilesGaussianProgram : AbstractShaderProgram() {
 
     /** Fragments whose Gaussian-weighted alpha falls below this threshold are discarded — a
      *  fillrate optimisation that skips negligible contributions instead of drawing
-     *  them. Defaults to 0.01. */
+     *  them. Defaults to 0.05. */
     fun loadMinAlpha(value: Float) {
         if (minAlpha != value) {
             minAlpha = value
