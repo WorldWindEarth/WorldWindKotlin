@@ -11,6 +11,7 @@ import earth.worldwind.util.NumericArray
 import earth.worldwind.util.kgl.GL_ARRAY_BUFFER
 import earth.worldwind.util.kgl.GL_ELEMENT_ARRAY_BUFFER
 import kotlin.concurrent.Volatile
+import kotlin.math.max
 import kotlin.math.sqrt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -94,6 +95,17 @@ class GaussianContent internal constructor(
     /** The largest per-axis scale of any splat, tile-local; how far splats reach past their centres scales with it. */
     @Volatile internal var maxSplatScale: Float = 0f
 
+    /** Entry `b`: how many splats have an alpha byte above `b`. The splats are stored most opaque first, so those are
+     *  the first ones. Null when every splat is opaque. */
+    @Volatile internal var splatsAboveAlphaByte: IntArray? = null
+
+    /** How many splats, from the first, the colour pass draws at [minAlpha]: it culls those at or below the cutoff. */
+    internal fun visibleSplatCount(minAlpha: Float): Int {
+        val above = splatsAboveAlphaByte ?: return splatCount
+        val cutAlpha = max(minAlpha, Ogc3dTilesGaussianProgram.HARD_CULL_ALPHA)
+        return above[(cutAlpha * 255f).toInt().coerceIn(0, 255)]
+    }
+
     /** Number of splats; populated by [prepareGaussianContent]. */
     @Volatile var splatCount: Int = 0
 
@@ -133,6 +145,7 @@ class GaussianContent internal constructor(
         sortPending = false
         attribsBytes = null; sortIndexArray = null
         centerArrayQ = null
+        splatsAboveAlphaByte = null
         sortBucketScratch = null
         splatCount = 0
         gpuByteCount = 0
@@ -173,6 +186,22 @@ internal fun GaussianContent.prepareGaussianContent(payload: GaussianPayload, co
             if ((srcRgba[i * 4 + 3].toInt() and 0xFF) > PRUNED_ALPHA_MAX_BYTE) kept[write++] = i
         }
         if (write < count) { keep = kept; keptCount = write }
+
+        // Store the kept splats most opaque first, so the shadow pass draws only those the colour pass draws at the
+        // runtime cutoff, as one range (see [visibleSplatCount]). The colour pass draws through the sort indices.
+        val counts = IntArray(256)
+        for (k in 0 until keptCount) counts[srcRgba[(keep?.get(k) ?: k) * 4 + 3].toInt() and 0xFF]++
+        val above = IntArray(256)
+        var running = 0
+        for (b in 255 downTo 0) { above[b] = running; running += counts[b] }
+        val next = above.copyOf()
+        val order = IntArray(keptCount)
+        for (k in 0 until keptCount) {
+            val i = keep?.get(k) ?: k
+            order[next[srcRgba[i * 4 + 3].toInt() and 0xFF]++] = i
+        }
+        keep = order
+        splatsAboveAlphaByte = above
     }
 
     var minX = Float.POSITIVE_INFINITY; var maxX = Float.NEGATIVE_INFINITY
