@@ -35,10 +35,46 @@ class Tile3d internal constructor(
         return cachedWorldSphere
     }
 
-    /** Force [worldBoundingSphere] to recompute on next access. Called by the layer when
-     *  it rebakes [tileToWorld] (e.g. altitude offset change). */
+    /** Force [worldBoundingSphere] (and the world OBB) to recompute on next access. Called by
+     *  the layer when it rebakes [tileToWorld] (e.g. altitude offset change). */
     internal fun invalidateWorldBoundingSphere() {
         cachedWorldSphereValid = false
+        cachedWorldObbValid = false
+    }
+
+    /** World-space OBB for `box` volumes: centre (0..2) then half-axes X (3..5), Y (6..8), Z (9..11),
+     *  all through [tileToWorld]. Null for region / sphere volumes or non-finite boxes. */
+    private var cachedWorldObb: DoubleArray? = null
+    private var cachedWorldObbValid = false
+
+    internal fun worldBoundingObb(): DoubleArray? {
+        if (!cachedWorldObbValid) {
+            cachedWorldObb = (boundingVolume as? BoundingVolume.Box)?.let { box ->
+                val v = doubleArrayOf(
+                    box.centerX, box.centerY, box.centerZ,
+                    box.halfXx, box.halfXy, box.halfXz,
+                    box.halfYx, box.halfYy, box.halfYz,
+                    box.halfZx, box.halfZy, box.halfZz,
+                )
+                if (v.any { !it.isFinite() }) return@let null
+                val m = tileToWorld.m
+                val out = DoubleArray(12)
+                // Centre: full affine transform (row-major m).
+                out[0] = m[0] * v[0] + m[1] * v[1] + m[2] * v[2] + m[3]
+                out[1] = m[4] * v[0] + m[5] * v[1] + m[6] * v[2] + m[7]
+                out[2] = m[8] * v[0] + m[9] * v[1] + m[10] * v[2] + m[11]
+                // Half-axes: linear part only.
+                for (k in 1..3) {
+                    val i = k * 3
+                    out[i] = m[0] * v[i] + m[1] * v[i + 1] + m[2] * v[i + 2]
+                    out[i + 1] = m[4] * v[i] + m[5] * v[i + 1] + m[6] * v[i + 2]
+                    out[i + 2] = m[8] * v[i] + m[9] * v[i + 1] + m[10] * v[i + 2]
+                }
+                out
+            }
+            cachedWorldObbValid = true
+        }
+        return cachedWorldObb
     }
 
     @Volatile var content: TileContent? = null

@@ -91,6 +91,9 @@ class GaussianContent internal constructor(
     // null slot on the drawable, the draw skips, and the touch loop on the next frame
     // detects the cache miss and triggers a re-fetch.
 
+    /** The largest per-axis scale of any splat, tile-local; how far splats reach past their centres scales with it. */
+    @Volatile internal var maxSplatScale: Float = 0f
+
     /** Number of splats; populated by [prepareGaussianContent]. */
     @Volatile var splatCount: Int = 0
 
@@ -231,6 +234,7 @@ internal fun GaussianContent.prepareGaussianContent(payload: GaussianPayload, co
         val attribs = ByteArray(keptCount * STRIDE_ATTRIBS)
         val srcScales = payload.scales
         val srcRotations = payload.rotations
+        var maxScale = 0f
         // LE-float bit math inlined into the loop — extension-function dispatch was 20% of
         // parse-storm wall time on debug-build ART when this was a separate `writeLEFloat`
         // helper. 7 float writes × 1M-splat tile compounds quickly.
@@ -238,6 +242,7 @@ internal fun GaussianContent.prepareGaussianContent(payload: GaussianPayload, co
             val i = keep?.get(k) ?: k
             val base = k * STRIDE_ATTRIBS
             val si = i * 3
+            maxScale = maxOf(maxScale, srcScales[si], srcScales[si + 1], srcScales[si + 2])
             val sx = srcScales[si].toRawBits()
             val sy = srcScales[si + 1].toRawBits()
             val sz = srcScales[si + 2].toRawBits()
@@ -281,6 +286,7 @@ internal fun GaussianContent.prepareGaussianContent(payload: GaussianPayload, co
         }
         attribsBytes = attribs
         attribsKey = GaussianAttribsVboKey(contentUri)
+        maxSplatScale = maxScale
     }
 
     // payload.opacities + payload.sphericalHarmonics deliberately go out of scope: the

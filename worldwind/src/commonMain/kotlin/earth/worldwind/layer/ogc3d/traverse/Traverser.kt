@@ -4,10 +4,14 @@ import earth.worldwind.layer.ogc3d.content.GaussianContent
 import earth.worldwind.layer.ogc3d.content.MeshContent
 import earth.worldwind.layer.ogc3d.content.PointCloudContent
 import earth.worldwind.layer.ogc3d.content.isReadyForRefinement
+import earth.worldwind.layer.ogc3d.program.Ogc3dTilesGaussianProgram
 import earth.worldwind.layer.ogc3d.tileset.Refinement
 import earth.worldwind.layer.ogc3d.tileset.Tile3d
 import earth.worldwind.layer.ogc3d.tileset.Tileset
 import earth.worldwind.render.RenderContext
+import kotlin.math.ln
+import kotlin.math.max
+import kotlin.math.sqrt
 
 /** Per-frame tile-tree walk. Emits selected tiles (drawables) + requested tiles (fetches). */
 class Traverser(
@@ -36,6 +40,15 @@ class Traverser(
      *  shadow cascade's light-space box - their shadows still reach visible ground. Set per
      *  traversal by the layer (shadow layer active and the layer casts shadows). */
     var includeShadowCasters = false
+
+    /** Draw only the `box` tiles whose oriented box is in view, not every tile whose bounding sphere is. */
+    var obbFrustumCulling = true
+
+    /** The layer's Gaussian alpha cutoff, which sets how far a splat tile draws past its box. */
+    var gaussianMinAlpha = 0.01f
+
+    /** The layer's splat size multiplier, which also widens a splat tile past its box. */
+    var splatSizeMultiplier = 1f
 
     /** Reusable [TraversalEntry] pool. Each traversal allocated one entry per visible child
      *  (~500-2000 per frame at globe scale) — measurable LOS pressure. The stack pops in
@@ -117,7 +130,7 @@ class Traverser(
         assignStencilIds(selectedSet)
         result.selectedTiles.sortWith(selectedSortComparator)
         // Flag shadow-only tiles so the layer enqueues them occluder-only (no color pass).
-        for (tile in result.selectedTiles) tile.isShadowOnly = isShadowOnly(rc, tile)
+        for (tile in result.selectedTiles) tile.isShadowOnly = includeShadowCasters && !isContentInView(rc, tile)
         return result
     }
 
@@ -259,14 +272,14 @@ class Traverser(
                 Refinement.ADD -> {
                     if (hasRenderable) {
                         loadTile(rc, tile, distance)
-                        if (contentReady) result.selectedTiles.add(tile)
+                        if (contentReady && isDrawn(rc, tile)) result.selectedTiles.add(tile)
                     } else {
                         loadTile(rc, tile, distance)
                     }
                 }
                 Refinement.REPLACE -> {
                     loadTile(rc, tile, distance)
-                    if ((stoppedRefining || cohortNeedsFallback) && hasRenderable && contentReady) {
+                    if ((stoppedRefining || cohortNeedsFallback) && hasRenderable && contentReady && isDrawn(rc, tile)) {
                         result.selectedTiles.add(tile)
                     }
                 }
@@ -375,10 +388,39 @@ class Traverser(
         return uri != null && !uri.endsWith(".json", ignoreCase = true) && tile.content != null
     }
 
+    /** Traversal visibility, by the bounding sphere: loose enough to keep children that reach past their parent's box,
+     *  which many tilesets have. */
     private fun intersectsFrustum(rc: RenderContext, tile: Tile3d): Boolean {
         val sphere = tile.worldBoundingSphere(rc.globe)
         if (sphere.intersectsFrustum(rc.frustum)) return true
         return includeShadowCasters && rc.intersectsShadowCasterRegion(sphere.center, sphere.radius)
+    }
+
+    /** Whether the traversal draws [tile]'s content: when it is in view, or as a shadow caster. */
+    private fun isDrawn(rc: RenderContext, tile: Tile3d) = includeShadowCasters || isContentInView(rc, tile)
+
+    /** Whether [tile]'s content can show on screen: its bounding sphere, then, for `box` volumes when
+     *  [obbFrustumCulling] is on, its oriented box widened by how far the content draws past it. A sphere around a
+     *  flat block reaches far past the block, so many sphere-visible tiles are entirely off-screen. */
+    private fun isContentInView(rc: RenderContext, tile: Tile3d): Boolean {
+        if (!tile.worldBoundingSphere(rc.globe).intersectsFrustum(rc.frustum)) return false
+        if (!obbFrustumCulling) return true
+        val obb = tile.worldBoundingObb() ?: return true
+        return obbIntersectsFrustum(obb, rc.frustum, contentMargin(tile))
+    }
+
+    /** How far [tile]'s content draws past its box: a splat's sprite reaches past its centre by its radius at the
+     *  alpha cutoff, at most `sqrt(2 ln(1 / cutAlpha))` of its largest scale (see [Ogc3dTilesGaussianProgram]). */
+    private fun contentMargin(tile: Tile3d): Double {
+        val content = tile.content as? GaussianContent ?: return 0.0
+        val cutAlpha = max(gaussianMinAlpha, Ogc3dTilesGaussianProgram.HARD_CULL_ALPHA).toDouble()
+        val m = tile.tileToWorld.m
+        // The largest stretch of the tile's transform, the longest column of its linear part.
+        val worldScale = max(
+            sqrt(m[0] * m[0] + m[4] * m[4] + m[8] * m[8]),
+            max(sqrt(m[1] * m[1] + m[5] * m[5] + m[9] * m[9]), sqrt(m[2] * m[2] + m[6] * m[6] + m[10] * m[10])),
+        )
+        return sqrt(2.0 * ln(1.0 / cutAlpha)) * content.maxSplatScale * splatSizeMultiplier * worldScale
     }
 
     /** True when [tile] was accepted only for shadow casting (outside the view frustum) -
@@ -393,4 +435,21 @@ class Traverser(
         val centerDist = rc.cameraPoint.distanceTo(sphere.center)
         return (centerDist - sphere.radius).coerceAtLeast(0.0)
     }
+
+}
+
+/** Plane-vs-OBB test against all frustum planes (positive side = inside). The box is outside a
+ *  plane when its centre's signed distance is below minus its projected radius `sum |h_i . n|`
+ *  plus [margin], how far its content reaches past it. Conservative: never rejects a box that
+ *  touches the frustum. [obb] = centre + 3 half-axes. */
+internal fun obbIntersectsFrustum(obb: DoubleArray, frustum: earth.worldwind.geom.Frustum, margin: Double = 0.0): Boolean {
+    for (plane in frustum.planes) {
+        val n = plane.normal
+        val dist = n.x * obb[0] + n.y * obb[1] + n.z * obb[2] + plane.distance
+        val r = kotlin.math.abs(n.x * obb[3] + n.y * obb[4] + n.z * obb[5]) +
+            kotlin.math.abs(n.x * obb[6] + n.y * obb[7] + n.z * obb[8]) +
+            kotlin.math.abs(n.x * obb[9] + n.y * obb[10] + n.z * obb[11])
+        if (dist < -(r + margin)) return false
+    }
+    return true
 }

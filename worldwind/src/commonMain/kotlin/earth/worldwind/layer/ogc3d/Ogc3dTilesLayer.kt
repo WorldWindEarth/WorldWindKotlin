@@ -161,6 +161,12 @@ open class Ogc3dTilesLayer(
         get() = traverser.skipLevelOfDetail
         set(value) { traverser.skipLevelOfDetail = value }
 
+    /** Draw a `box`-bounded tile only when its oriented box, widened by how far its splats reach past it, is in view.
+     *  The bounding sphere still decides which tiles are traversed. Default on; off falls back to sphere-only culling. */
+    var obbFrustumCulling: Boolean
+        get() = traverser.obbFrustumCulling
+        set(value) { traverser.obbFrustumCulling = value }
+
     /** Soft GPU-byte budget for the working set. Effective SSE drifts up past this and
      *  back down under 70 %. */
     var maxMemoryFootprintBytes: Long = DEFAULT_MAX_MEMORY_FOOTPRINT_BYTES
@@ -347,6 +353,8 @@ open class Ogc3dTilesLayer(
         frameCounter++
         rebakeAltitudeOffset(rc, current)
         traverser.maxScreenSpaceError = memoryAdjustedSSE
+        traverser.gaussianMinAlpha = gaussianMinAlpha
+        traverser.splatSizeMultiplier = splatSizeMultiplier
         traverser.includeShadowCasters =
             shadowMode.castsShadows && (rc.shadowState?.offscreenCasterCascades ?: 0) > 0
         val result = traverser.traverse(rc, current)
