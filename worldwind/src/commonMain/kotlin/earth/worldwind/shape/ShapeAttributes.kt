@@ -74,7 +74,15 @@ open class ShapeAttributes(
      * means the shape both casts and receives. Decoupled from [isLightingEnabled] so an unlit shape can
      * still drop a shadow, and a lit shape can opt out of casting onto terrain.
      */
-    var shadowMode: ShadowMode = ShadowMode.ENABLED,
+    var shadowMode: ShadowMode,
+    /**
+     * Indicates the width of the halo drawn on each side of shape outlines, under them. Zero draws no halo.
+     */
+    var haloWidth: Float,
+    /**
+     * Indicates the color and opacity of the halo drawn under shape outlines.
+     */
+    haloColor: Color,
 ) {
     /**
      * Indicates the color and opacity of shape interiors.
@@ -87,6 +95,13 @@ open class ShapeAttributes(
      * Indicates the color and opacity of shape outlines.
      */
     var outlineColor = outlineColor
+        set(value) {
+            field.copy(value)
+        }
+    /**
+     * Indicates the color and opacity of the halo drawn under shape outlines.
+     */
+    var haloColor = haloColor
         set(value) {
             field.copy(value)
         }
@@ -104,6 +119,30 @@ open class ShapeAttributes(
         outlineImageSource = null,
         isPickInterior = true,
         isPickOutline = true,
+        shadowMode = ShadowMode.ENABLED,
+        haloWidth = 0f,
+        haloColor = Color(1f, 1f, 1f, 1f), // white
+    )
+
+    @Deprecated("Kept for binary compatibility", level = DeprecationLevel.HIDDEN)
+    constructor(
+        isDrawInterior: Boolean,
+        isDrawOutline: Boolean,
+        isDrawVerticals: Boolean,
+        isDepthTest: Boolean,
+        isLightingEnabled: Boolean,
+        interiorColor: Color,
+        outlineColor: Color,
+        outlineWidth: Float,
+        interiorImageSource: ImageSource?,
+        outlineImageSource: ImageSource?,
+        isPickInterior: Boolean,
+        isPickOutline: Boolean,
+        shadowMode: ShadowMode = ShadowMode.ENABLED,
+    ): this(
+        isDrawInterior, isDrawOutline, isDrawVerticals, isDepthTest, isLightingEnabled, interiorColor, outlineColor,
+        outlineWidth, interiorImageSource, outlineImageSource, isPickInterior, isPickOutline, shadowMode,
+        haloWidth = 0f, haloColor = Color(1f, 1f, 1f, 1f),
     )
 
     constructor(attributes: ShapeAttributes): this(
@@ -120,6 +159,8 @@ open class ShapeAttributes(
         attributes.isPickInterior,
         attributes.isPickOutline,
         attributes.shadowMode,
+        attributes.haloWidth,
+        Color(attributes.haloColor),
     )
 
     fun copy(attributes: ShapeAttributes) = apply {
@@ -136,6 +177,8 @@ open class ShapeAttributes(
         isPickInterior = attributes.isPickInterior
         isPickOutline = attributes.isPickOutline
         shadowMode = attributes.shadowMode
+        haloWidth = attributes.haloWidth
+        haloColor.copy(attributes.haloColor)
     }
 
     override fun equals(other: Any?): Boolean {
@@ -154,6 +197,8 @@ open class ShapeAttributes(
         if (isPickInterior != other.isPickInterior) return false
         if (isPickOutline != other.isPickOutline) return false
         if (shadowMode != other.shadowMode) return false
+        if (haloWidth != other.haloWidth) return false
+        if (haloColor != other.haloColor) return false
 
         return true
     }
@@ -172,6 +217,8 @@ open class ShapeAttributes(
         result = 31 * result + isPickInterior.hashCode()
         result = 31 * result + isPickOutline.hashCode()
         result = 31 * result + shadowMode.hashCode()
+        result = 31 * result + haloWidth.hashCode()
+        result = 31 * result + haloColor.hashCode()
         return result
     }
 }

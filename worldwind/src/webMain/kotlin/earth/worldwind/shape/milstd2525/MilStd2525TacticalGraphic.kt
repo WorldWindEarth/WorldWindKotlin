@@ -53,7 +53,6 @@ actual open class MilStd2525TacticalGraphic actual constructor(
 
     actual override fun makeRenderables(rc: RenderContext, scale: Double): List<Renderable> {
         val shapes = mutableListOf<Renderable>()
-        val outlines = mutableListOf<Renderable>()
         // The per-target renderer builds & rasterizes the MilStdSymbol and hands back target-agnostic
         // shapes (geo-converted); here we only turn those into WorldWind Renderables.
         val rendered = try {
@@ -75,6 +74,8 @@ actual open class MilStd2525TacticalGraphic actual constructor(
                     shape.lineColor?.let { outlineColor = it }
                     shape.fillColor?.let { interiorColor = it }
                     isPickInterior = false // Allow picking outline only
+                    shape.lineColor?.let { haloColor = graphicsOutlineColor ?: shape.idealOutlineColor ?: it }
+                    if (!isOutlineHighlightedOnly) haloWidth = graphicsOutlineWidth
                     shape.patternFillCanvas?.let { interiorImageSource = ImageSource.fromImage(it) }
                     shape.dashFactor?.let {
                         // TODO How to correctly interpret dash array?
@@ -82,18 +83,9 @@ actual open class MilStd2525TacticalGraphic actual constructor(
                     }
                 }
                 val enclosed = shape.patternFillCanvas != null
-                val hasOutline = graphicsOutlineWidth != 0f && (isHighlighted || !isOutlineHighlightedOnly)
-                val outlineAttributes = if (hasOutline) ShapeAttributes(shapeAttributes).apply {
-                    shape.lineColor?.let { outlineColor = graphicsOutlineColor ?: shape.idealOutlineColor ?: it }
-                    outlineWidth += graphicsOutlineWidth * 2f
-                } else shapeAttributes
                 for (polyline in shape.polylines) {
                     for (position in polyline) sector.union(position) // Extend bounding box by real graphics measures
-                    for (i in 0..1) {
-                        if (i == 0) shapes += createShape(polyline, shapeAttributes, enclosed)
-                        else outlines += createShape(polyline, outlineAttributes, enclosed)
-                        if (!hasOutline) break
-                    }
+                    shapes += createShape(polyline, shapeAttributes, enclosed)
                 }
             }
 
@@ -113,6 +105,6 @@ actual open class MilStd2525TacticalGraphic actual constructor(
                 shapes += createLabel(shape.position, textAttributes, shape.text, shape.angle)
             }
         }
-        return outlines + shapes
+        return shapes
     }
 }

@@ -64,7 +64,15 @@ open class PlacemarkAttributes(
     /**
      * Returns the attributes to apply to the leader line if it's drawn.
      */
-    leaderAttributes: ShapeAttributes
+    leaderAttributes: ShapeAttributes,
+    /**
+     * Width in pixels of the halo drawn around the placemark's image, under it. Zero draws no halo.
+     */
+    var haloWidth: Float,
+    /**
+     * Color and opacity of the halo drawn around the placemark's image.
+     */
+    haloColor: Color,
 ) {
     /**
      * Returns the image color. When this attribute bundle has a valid image path the placemark's image is composed with
@@ -97,6 +105,13 @@ open class PlacemarkAttributes(
         set(value) {
             field.copy(value)
         }
+    /**
+     * Color and opacity of the halo drawn around the placemark's image.
+     */
+    var haloColor = haloColor
+        set(value) {
+            field.copy(value)
+        }
 
     /**
      * Constructs a placemark attributes bundle. The defaults indicate a placemark displayed as a white 1x1 pixel square
@@ -113,7 +128,27 @@ open class PlacemarkAttributes(
         isDrawLeader = false,
         isDepthTest = true,
         labelAttributes = TextAttributes(),
-        leaderAttributes = ShapeAttributes()
+        leaderAttributes = ShapeAttributes(),
+        haloWidth = 0f,
+        haloColor = Color(1f, 1f, 1f, 1f) // white
+    )
+
+    @Deprecated("Kept for binary compatibility", level = DeprecationLevel.HIDDEN)
+    constructor(
+        imageSource: ImageSource?,
+        imageColor: Color,
+        imageOffset: Offset,
+        imageScaleX: Double,
+        imageScaleY: Double,
+        minimumImageScale: Double,
+        isDrawLabel: Boolean,
+        isDrawLeader: Boolean,
+        isDepthTest: Boolean,
+        labelAttributes: TextAttributes,
+        leaderAttributes: ShapeAttributes
+    ): this(
+        imageSource, imageColor, imageOffset, imageScaleX, imageScaleY, minimumImageScale, isDrawLabel, isDrawLeader,
+        isDepthTest, labelAttributes, leaderAttributes, haloWidth = 0f, haloColor = Color(1f, 1f, 1f, 1f),
     )
 
     /**
@@ -145,7 +180,9 @@ open class PlacemarkAttributes(
         attributes.isDrawLeader,
         attributes.isDepthTest,
         TextAttributes(attributes.labelAttributes),
-        ShapeAttributes(attributes.leaderAttributes)
+        ShapeAttributes(attributes.leaderAttributes),
+        attributes.haloWidth,
+        Color(attributes.haloColor),
     )
 
     fun copy(attributes: PlacemarkAttributes) = apply {
@@ -160,6 +197,8 @@ open class PlacemarkAttributes(
         isDepthTest = attributes.isDepthTest
         labelAttributes.copy(attributes.labelAttributes)
         leaderAttributes.copy(attributes.leaderAttributes)
+        haloWidth = attributes.haloWidth
+        haloColor.copy(attributes.haloColor)
     }
 
     override fun equals(other: Any?): Boolean {
@@ -176,6 +215,8 @@ open class PlacemarkAttributes(
         if (isDepthTest != other.isDepthTest) return false
         if (labelAttributes != other.labelAttributes) return false
         if (leaderAttributes != other.leaderAttributes) return false
+        if (haloWidth != other.haloWidth) return false
+        if (haloColor != other.haloColor) return false
 
         return true
     }
@@ -192,6 +233,8 @@ open class PlacemarkAttributes(
         result = 31 * result + isDepthTest.hashCode()
         result = 31 * result + labelAttributes.hashCode()
         result = 31 * result + leaderAttributes.hashCode()
+        result = 31 * result + haloWidth.hashCode()
+        result = 31 * result + haloColor.hashCode()
         return result
     }
 

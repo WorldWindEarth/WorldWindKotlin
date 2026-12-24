@@ -1,6 +1,7 @@
 package earth.worldwind.shape
 
 import earth.worldwind.PickedObject
+import earth.worldwind.draw.DrawShapeState
 import earth.worldwind.geom.*
 import earth.worldwind.geom.Angle.Companion.degrees
 import earth.worldwind.globe.Globe
@@ -116,6 +117,8 @@ abstract class AbstractShape(
             reset()
         }
     protected var isSurfaceShape = false
+    /** The parts the next render call draws; see [DrawPass]. */
+    internal var drawPass = DrawPass.ALL
     // True when the shape is off-camera but inside a sightline volume; subclasses propagate
     // this onto every DrawShapeState in makeDrawable so draw() skips while drawSightlineDepth runs.
     protected var isOccluderOnly = false
@@ -453,6 +456,9 @@ abstract class AbstractShape(
         // Select the currently active attributes.
         determineActiveAttributes(rc)
 
+        // A halo pass has nothing to draw without a halo.
+        if (drawPass == DrawPass.HALO && (rc.isPickMode || activeAttributes.haloWidth <= 0f)) return
+
         // Keep track of the drawable count to determine whether this shape has enqueued drawables.
         val drawableCount = rc.drawableCount
         var pickedObjectId = 0
@@ -571,6 +577,19 @@ abstract class AbstractShape(
             if (minDistance2 > distance2) minDistance2 = distance2
         }
         return minDistance2
+    }
+
+    /**
+     * Sets [drawState] up for the halo under an outline of [outlineWidth]. The texture is left as the outline set
+     * it, so a dashed outline gets a dashed halo. Returns false, and changes nothing, when no halo is drawn.
+     */
+    protected fun configureHalo(rc: RenderContext, drawState: DrawShapeState, outlineWidth: Float): Boolean {
+        if (rc.isPickMode || drawPass == DrawPass.BODY || activeAttributes.haloWidth <= 0f) return false
+
+        drawState.color.copy(activeAttributes.haloColor)
+        drawState.opacity = rc.currentLayer.opacity
+        drawState.lineWidth = outlineWidth + activeAttributes.haloWidth * 2f
+        return true
     }
 
     /**

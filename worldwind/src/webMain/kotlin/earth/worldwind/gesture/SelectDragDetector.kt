@@ -1,10 +1,12 @@
 package earth.worldwind.gesture
 
 import earth.worldwind.BasicWorldWindowController
+import earth.worldwind.PickedObjectList
 import earth.worldwind.WorldWindow
 import earth.worldwind.geom.AltitudeMode
 import earth.worldwind.geom.Position
 import earth.worldwind.geom.SphericalRotation
+import earth.worldwind.geom.Vec2
 import earth.worldwind.gesture.GestureState.*
 import earth.worldwind.render.Renderable
 import earth.worldwind.shape.Highlightable
@@ -23,6 +25,11 @@ open class SelectDragDetector(protected val wwd: WorldWindow) {
      * If disabled, highlighting of Renderables and all callbacks will be switched off.
      */
     var isEnabled = true
+    /**
+     * Side of the square around the pointer, in CSS pixels, in which a shape is picked when none is drawn under the
+     * pointer itself. Zero picks the point under the pointer only. Lets a thin line be picked a few pixels away.
+     */
+    var pickTolerance = 0.0
     protected var pickedPosition: Position? = null
     protected var pickedUserObject: Any? = null
     protected val oldHighlighted = mutableSetOf<Highlightable>()
@@ -81,7 +88,7 @@ open class SelectDragDetector(protected val wwd: WorldWindow) {
         val pickPoint = wwd.canvasCoordinates(clientX, clientY)
 
         // Pick objects in selected point
-        val pickList = wwd.pick(pickPoint)
+        val pickList = pickAround(pickPoint)
 
         val topPicked = pickList.topPickedObject
         val topPickedObject = topPicked?.userObject
@@ -89,18 +96,11 @@ open class SelectDragDetector(protected val wwd: WorldWindow) {
         // Prefer the depth-tested shape-surface point over the terrain behind the shape.
         pickedPosition = topPicked?.geographicPoint(wwd.engine.globe) ?: terrainPos
 
-//        // NOTE Region selection use bounding box intersection with specified rectangle. Use highlighter path thickness instead.
-//        if (!pickList.hasNonTerrainObjects) {
-//            pickList = wwd.pickShapesInRegion(
-//                Viewport(pickPoint.x - SLOPE / 2 , pickPoint.y - SLOPE / 2, SLOPE, SLOPE)
-//            )
-//        }
-
         // Redraw canvas in case we de-highlight old or highlight new renderables
         var redrawRequired = false
 
-        // Put picked renderables into new highlighted set
-        for (obj in pickList.objects) if (!obj.isTerrain && obj.userObject is Highlightable) newHighlighted.add(obj.userObject)
+        // Put the top picked renderable into new highlighted set: a region pick may list several
+        if (topPicked?.isTerrain == false && topPickedObject is Highlightable) newHighlighted.add(topPickedObject)
 
         // De-highlight any previously highlighted renderables which is not selected or picked
         for (highlighted in oldHighlighted)
@@ -238,6 +238,21 @@ open class SelectDragDetector(protected val wwd: WorldWindow) {
         }
     }
 
+    /**
+     * Picks the point under the pointer and, when nothing is drawn there, the shapes drawn within [pickTolerance].
+     * One pick frame either way: the region pick reads the centre pixel first. Within the tolerance the shape drawn
+     * last on top wins, not the one nearest the pointer.
+     */
+    protected open fun pickAround(pickPoint: Vec2): PickedObjectList {
+        val side = pickTolerance * wwd.engine.densityFactor
+        if (side <= 0.0) return wwd.pick(pickPoint)
+
+        // A region pick lists every shape whose extent meets the region; keep those drawn in it
+        return wwd.pickShapesInRegion(pickPoint.x - side / 2.0, pickPoint.y - side / 2.0, side, side).apply {
+            keepTopAndTerrainObjects()
+        }
+    }
+
     protected val primaryClickRecognizer = ClickRecognizer(wwd.canvas, handlePrimaryClick)
     protected val tapRecognizer = TapRecognizer(wwd.canvas, handlePrimaryClick)
     protected val secondaryClickRecognizer = ClickRecognizer(wwd.canvas, handleSecondaryClick).apply { button = 2 } // Secondary mouse button
@@ -250,7 +265,6 @@ open class SelectDragDetector(protected val wwd: WorldWindow) {
     }
 
     companion object {
-//        const val SLOPE = 16
         const val HIGHLIGHT_LOCKED_KEY = "highlight_locked"
 
         /**

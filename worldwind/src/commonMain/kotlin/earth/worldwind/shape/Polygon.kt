@@ -412,6 +412,7 @@ open class Polygon @JvmOverloads constructor(
     }
 
     protected open fun drawInterior(rc: RenderContext, drawState: DrawShapeState, cameraDistance: Double) {
+        if (drawPass == DrawPass.HALO) return
         if (!activeAttributes.isDrawInterior || rc.isPickMode && !activeAttributes.isPickInterior) return
 
         // Configure the drawable to use the interior texture when drawing the interior.
@@ -458,6 +459,14 @@ open class Polygon @JvmOverloads constructor(
                 drawState.textureLod = computeRepeatingTexCoordTransform(rc, texture, cameraDistance, drawState.texCoordMatrix, outlineTexCoordCache)
             }
         } ?: run { drawState.texture = null }
+
+        // Draw the halo first over the same elements, so the outline covers its middle.
+        if (currentData.outlineElements.size > 0 && configureHalo(rc, drawState, activeAttributes.outlineWidth)) {
+            drawState.drawElements(GL_TRIANGLES, currentData.outlineElements.size, GL_UNSIGNED_INT, 0)
+        }
+
+        // A halo pass stops here: the group draws the outline after every halo.
+        if (drawPass == DrawPass.HALO) return
 
         // Configure the drawable to display the shape's outline.
         drawState.color.copy(if (rc.isPickMode) pickColor else activeAttributes.outlineColor)

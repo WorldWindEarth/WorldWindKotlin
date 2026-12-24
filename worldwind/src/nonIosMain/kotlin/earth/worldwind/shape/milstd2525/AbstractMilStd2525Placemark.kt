@@ -1,7 +1,9 @@
 package earth.worldwind.shape.milstd2525
 
 import earth.worldwind.geom.Position
+import earth.worldwind.render.RenderContext
 import earth.worldwind.shape.Placemark
+import earth.worldwind.shape.PlacemarkAttributes
 
 /**
  * Constructs a MIL-STD-2525 Placemark with an appropriate level of detail for the current distance from the camera.
@@ -15,6 +17,8 @@ import earth.worldwind.shape.Placemark
  * @param symbolModifiers An optional collection of unit or tactical graphic modifiers.
  * @param symbolAttributes An optional collection of rendering attributes.
  * @param lodSelector Level of detail selector
+ *
+ * The image always comes from the symbol: while highlighted, [highlightAttributes] gives the symbol only its halo.
  */
 abstract class AbstractMilStd2525Placemark(
     symbolID: String, position: Position,
@@ -62,12 +66,22 @@ abstract class AbstractMilStd2525Placemark(
      * set it to different values before rendering without invalidating the shared selector state.
      */
     var isFilled = true
+    /**
+     * The symbol's frame without its text modifiers, which the halo follows; set by the level of detail selector.
+     */
+    internal var haloFrameAttributes: PlacemarkAttributes? = null
+
+    override val haloImageAttributes get() = haloFrameAttributes ?: activeAttributes
 
     init {
         levelOfDetailSelector = lodSelector
         isLeaderPickingEnabled = true
         isBillboardingEnabled = true
         isEyeDistanceScaling = true
+    }
+
+    override fun determineActiveAttributes(rc: RenderContext) {
+        activeAttributes = attributes
     }
 
     protected open fun invalidate() {

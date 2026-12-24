@@ -1,6 +1,7 @@
 package earth.worldwind.shape
 
 import earth.worldwind.PickedObject
+import earth.worldwind.draw.DrawableImageHalo
 import earth.worldwind.draw.DrawableLines
 import earth.worldwind.draw.DrawableScreenTexture
 import earth.worldwind.geom.*
@@ -12,6 +13,7 @@ import earth.worldwind.render.RenderContext
 import earth.worldwind.render.Texture
 import earth.worldwind.render.image.ImageSource
 import earth.worldwind.render.program.BasicShaderProgram
+import earth.worldwind.render.program.ImageHaloShaderProgram
 import earth.worldwind.render.program.TriangleShaderProgram
 import earth.worldwind.util.math.encodeOrientationVector
 import kotlin.jvm.JvmOverloads
@@ -319,6 +321,11 @@ open class Placemark @JvmOverloads constructor(
             }
         }
 
+        // Enqueue the halo before the icon, so the icon covers its middle
+        if (!rc.isPickMode && activeTexture != null && activeAttributes.haloWidth > 0f) {
+            offerHalo(rc, activeTexture, visibilityScale, orderSq, isOnTop)
+        }
+
         // Prepare image transformation matrix
         prepareImageTransform(rc.camera, offsetX, offsetY, scaleX, scaleY)
 
@@ -362,6 +369,47 @@ open class Placemark @JvmOverloads constructor(
         if (rc.isPickMode && rc.drawableCount != drawableCount) {
             rc.offerPickedObject(PickedObject.fromRenderable(pickedObjectId, this, rc.currentLayer))
         }
+    }
+
+    /**
+     * Attributes whose image and image offset the halo follows, at the active scale; for instance a symbol's frame
+     * without its text.
+     */
+    protected open val haloImageAttributes get() = activeAttributes
+
+    /**
+     * Enqueues the halo around the image of [haloImageAttributes], drawn at the icon's scale and widened on screen by
+     * [PlacemarkAttributes.haloWidth] pixels.
+     */
+    protected open fun offerHalo(
+        rc: RenderContext, activeTexture: Texture, visibilityScale: Double, orderSq: Double, isOnTop: Boolean
+    ) {
+        val haloAttributes = haloImageAttributes
+        val texture = if (haloAttributes === activeAttributes) activeTexture
+        else haloAttributes.imageSource?.let { rc.getTexture(it, null, true) } ?: return
+        val width = activeAttributes.haloWidth.toDouble()
+        val sX = activeAttributes.imageScaleX * visibilityScale
+        val sY = activeAttributes.imageScaleY * visibilityScale
+        val w = texture.width * sX
+        val h = texture.height * sY
+        if (w <= 0.0 || h <= 0.0) return
+
+        haloAttributes.imageOffset.offsetForSize(texture.width.toDouble(), texture.height.toDouble(), offset)
+        prepareImageTransform(rc.camera, offset.x * sX + width, offset.y * sY + width, w + 2 * width, h + 2 * width)
+        imageTransform.boundingRectForUnitSquare(imageBounds)
+        if (!rc.frustum.intersectsViewport(imageBounds)) return
+
+        val pool = rc.getDrawablePool(DrawableImageHalo.KEY)
+        val drawable = DrawableImageHalo.obtain(pool)
+        drawable.program = rc.getShaderProgram { ImageHaloShaderProgram() }
+        drawable.unitSquareTransform.copy(imageTransform)
+        drawable.color.copy(activeAttributes.haloColor)
+        drawable.opacity = rc.currentLayer.opacity
+        drawable.radiusX = (width / w).toFloat()
+        drawable.radiusY = (width / h).toFloat()
+        drawable.texture = texture
+        drawable.enableDepthTest = activeAttributes.isDepthTest && !isOnTop
+        rc.offerShapeDrawable(drawable, orderSq)
     }
 
     /**
