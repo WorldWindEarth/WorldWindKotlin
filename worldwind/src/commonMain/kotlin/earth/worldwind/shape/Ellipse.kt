@@ -548,6 +548,7 @@ open class Ellipse @JvmOverloads constructor(
     }
 
     protected open fun drawInterior(rc: RenderContext, drawState: DrawShapeState, cameraDistance: Double) {
+        if (drawPass == DrawPass.HALO) return
         if (!activeAttributes.isDrawInterior || rc.isPickMode && !activeAttributes.isPickInterior) return
 
         // Configure the drawable to use the interior texture when drawing the interior.
@@ -606,12 +607,32 @@ open class Ellipse @JvmOverloads constructor(
             }
         } ?: run { drawState.texture = null }
 
+        // Draw the halo first over the same chains, so the outline covers its middle. An outline split into more
+        // chains than the drawable holds twice, with its verticals, goes without a halo.
+        val fitsHalo = currentData.outlineChainStarts.size * 2 + 1 <= DrawShapeState.MAX_DRAW_ELEMENTS
+        if (fitsHalo && configureHalo(rc, drawState, activeAttributes.outlineWidth)) drawOutlineChains(drawState)
+
+        // A halo pass stops here: the group draws the outline after every halo.
+        if (drawPass == DrawPass.HALO) return
+
         // Configure the drawable to display the shape's outline.
         drawState.color.copy(if (rc.isPickMode) pickColor else activeAttributes.outlineColor)
         drawState.opacity = if (rc.isPickMode) 1f else rc.currentLayer.opacity
         drawState.lineWidth = activeAttributes.outlineWidth
-        // Draw each outline chain as a separate strip to avoid the spurious connecting triangle
-        // that would appear between antimeridian-split chains if drawn as one continuous strip.
+        drawOutlineChains(drawState)
+        if (activeAttributes.isDrawVerticals && isExtrude && !isSurfaceShape && (!rc.isPickMode || activeAttributes.isPickOutline)) {
+            drawState.texture = null
+            drawState.drawElements(
+                GL_TRIANGLES, currentData.verticalElements.size, GL_UNSIGNED_INT, currentData.outlineElements.size * Int.SIZE_BYTES
+            )
+        }
+    }
+
+    /**
+     * Draws each outline chain as a separate strip to avoid the spurious connecting triangle
+     * that would appear between antimeridian-split chains if drawn as one continuous strip.
+     */
+    protected open fun drawOutlineChains(drawState: DrawShapeState) {
         val chainStarts = currentData.outlineChainStarts
         val chainCount = chainStarts.size
         for (ci in 0 until chainCount) {
@@ -619,12 +640,6 @@ open class Ellipse @JvmOverloads constructor(
             val end = if (ci + 1 < chainCount) chainStarts[ci + 1] else currentData.outlineElements.size
             val count = end - start
             if (count > 0) drawState.drawElements(GL_TRIANGLE_STRIP, count, GL_UNSIGNED_INT, start * Int.SIZE_BYTES)
-        }
-        if (activeAttributes.isDrawVerticals && isExtrude && !isSurfaceShape && (!rc.isPickMode || activeAttributes.isPickOutline)) {
-            drawState.texture = null
-            drawState.drawElements(
-                GL_TRIANGLES, currentData.verticalElements.size, GL_UNSIGNED_INT, currentData.outlineElements.size * Int.SIZE_BYTES
-            )
         }
     }
 

@@ -25,6 +25,9 @@ open class MilStd2525LevelOfDetailSelector : Placemark.LevelOfDetailSelector {
         var isFilled = true
         var version = -1
         var attributes: PlacemarkAttributes? = null
+        var frameVersion = -1
+        var isFrameFilled = true
+        var frameAttributes: PlacemarkAttributes? = null
     }
 
     protected var version = 0
@@ -79,10 +82,32 @@ open class MilStd2525LevelOfDetailSelector : Placemark.LevelOfDetailSelector {
         placemark.attributes = attributes
 
         attributes.isDrawLeader = levelOfDetail >= MEDIUM_LEVEL_OF_DETAIL
-        attributes.imageScale = if (isHighlighted) HIGHLIGHTED_SCALE else NORMAL_SCALE
         attributes.labelAttributes.scale = if (isHighlighted) HIGHLIGHTED_SCALE else NORMAL_SCALE
+        applyHalo(attributes, placemark, state)
 
         return true
+    }
+
+    /**
+     * Gives the symbol the halo of its highlight attributes, or of [defaultHighlightAttributes], while it is
+     * highlighted, drawn around its frame without its text modifiers. The bundle may be shared by placemarks of the
+     * same symbol, so the halo is set on every frame.
+     */
+    protected open fun applyHalo(attributes: PlacemarkAttributes, placemark: MilStd2525Placemark, state: WindowState) {
+        val halo = (placemark.highlightAttributes ?: defaultHighlightAttributes)
+            .takeIf { placemark.isHighlighted && it.haloWidth > 0f }
+        attributes.haloWidth = halo?.haloWidth ?: 0f
+        placemark.haloFrameAttributes = null
+        if (halo == null) return
+
+        attributes.haloColor = halo.haloColor
+        placemark.haloFrameAttributes = state.frameAttributes?.takeIf {
+            state.frameVersion == version && state.isFrameFilled == placemark.isFilled
+        } ?: getPlacemarkAttributes(placemark.symbolID, symbolAttributes = getAttributes(placemark)).also {
+            state.frameAttributes = it
+            state.frameVersion = version
+            state.isFrameFilled = placemark.isFilled
+        }
     }
 
     protected open fun buildAttributes(placemark: MilStd2525Placemark, levelOfDetail: Int): PlacemarkAttributes {
@@ -132,6 +157,10 @@ open class MilStd2525LevelOfDetailSelector : Placemark.LevelOfDetailSelector {
          * Always use the highest fidelity instead of high (forces all text modifiers)
          */
         var isForceAllModifiers = false
+        /**
+         * Highlight look of symbols without highlight attributes of their own; only its halo applies.
+         */
+        val defaultHighlightAttributes = PlacemarkAttributes().apply { haloWidth = 1.5f }
         protected const val NORMAL_SCALE = 1.0
         protected const val HIGHLIGHTED_SCALE = 1.3
         protected const val LOW_LEVEL_OF_DETAIL = 0

@@ -87,14 +87,13 @@ actual open class MilStd2525TacticalGraphic @JvmOverloads actual constructor(
 
         // Create Renderables based on Poly-lines and Modifiers from Renderer
         val shapes = mutableListOf<Renderable>()
-        val outlines = mutableListOf<Renderable>()
-        for (i in mss.symbolShapes.indices) convertShapeToRenderables(mss.symbolShapes[i], ipc, shapes, outlines)
-        for (i in mss.modifierShapes.indices) convertShapeToRenderables(mss.modifierShapes[i], ipc, shapes, outlines)
-        return outlines + shapes
+        for (i in mss.symbolShapes.indices) convertShapeToRenderables(mss.symbolShapes[i], ipc, shapes)
+        for (i in mss.modifierShapes.indices) convertShapeToRenderables(mss.modifierShapes[i], ipc, shapes)
+        return shapes
     }
 
     protected open fun convertShapeToRenderables(
-        si: ShapeInfo, ipc: IPointConversion, shapes: MutableList<Renderable>, outlines: MutableList<Renderable>
+        si: ShapeInfo, ipc: IPointConversion, shapes: MutableList<Renderable>
     ) {
         when (si.shapeType) {
             ShapeInfo.SHAPE_TYPE_POLYLINE -> {
@@ -104,6 +103,11 @@ actual open class MilStd2525TacticalGraphic @JvmOverloads actual constructor(
                     si.fillColor?.let { interiorColor = Color(it.toARGB()) }
                     si.patternFillImage?.let { interiorImageSource = ImageSource.fromBitmap(it) }
                     isPickInterior = false // Allow picking outline only
+                    si.lineColor?.let {
+                        haloColor = graphicsOutlineColor
+                            ?: Color(RendererUtilities.getIdealOutlineColor(it).toARGB()).apply { alpha = 0.5f }
+                    }
+                    if (!isOutlineHighlightedOnly) haloWidth = graphicsOutlineWidth
                     val dash = si.stroke.dashArray
                     if (dash != null && dash.isNotEmpty()) outlineImageSource = ImageSource.fromLineStipple(
                         // TODO How to correctly interpret dash array?
@@ -111,14 +115,6 @@ actual open class MilStd2525TacticalGraphic @JvmOverloads actual constructor(
                     )
                 }
                 val enclosed = si.shapeType == ShapeInfo.SHAPE_TYPE_FILL || si.patternFillImage != null
-                val hasOutline = graphicsOutlineWidth != 0f && (isHighlighted || !isOutlineHighlightedOnly)
-                val outlineAttributes = if (hasOutline) ShapeAttributes(shapeAttributes).apply {
-                    si.lineColor?.let {
-                        outlineColor = graphicsOutlineColor
-                            ?: Color(RendererUtilities.getIdealOutlineColor(it).toARGB()).apply { alpha = 0.5f }
-                    }
-                    outlineWidth += graphicsOutlineWidth * 2f
-                } else shapeAttributes
                 for (idx in si.polylines.indices) {
                     val polyline = si.polylines[idx]
                     val positions = mutableListOf<Position>()
@@ -128,11 +124,7 @@ actual open class MilStd2525TacticalGraphic @JvmOverloads actual constructor(
                         positions.add(position)
                         sector.union(position) // Extend bounding box by real graphics measures
                     }
-                    for (i in 0..1) {
-                        if (i == 0) shapes += createShape(positions, shapeAttributes, enclosed)
-                        else outlines += createShape(positions, outlineAttributes, enclosed)
-                        if (!hasOutline) break
-                    }
+                    shapes += createShape(positions, shapeAttributes, enclosed)
                 }
             }
 

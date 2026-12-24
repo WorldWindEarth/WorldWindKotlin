@@ -218,11 +218,22 @@ open class Path @JvmOverloads constructor(
             }
         }
 
-        // Configure the drawable to display the shape's outline. Increase surface shape line widths by 1/2 pixel.
+        // Increase surface shape line widths by 1/2 pixel.
         // Lines drawn indirectly offscreen framebuffer appear thinner when sampled as a texture.
+        val outlineWidth = activeAttributes.outlineWidth + if (isSurfaceShape) 0.5f else 0f
+
+        // Draw the halo first over the same elements, so the outline covers its middle.
+        if (currentData.outlineElements.size > 0 && configureHalo(rc, drawState, outlineWidth)) {
+            drawState.drawElements(GL_TRIANGLES, currentData.outlineElements.size, GL_UNSIGNED_INT, 0)
+        }
+
+        // A halo pass stops here: the group draws the outline after every halo.
+        if (drawPass == DrawPass.HALO) return
+
+        // Configure the drawable to display the shape's outline.
         drawState.color.copy(if (rc.isPickMode) pickColor else activeAttributes.outlineColor)
         drawState.opacity = if (rc.isPickMode) 1f else rc.currentLayer.opacity
-        drawState.lineWidth = activeAttributes.outlineWidth + if (isSurfaceShape) 0.5f else 0f
+        drawState.lineWidth = outlineWidth
         // One GL_TRIANGLES call for all sub-paths (expandOutlineStripsToTriangles already broke the
         // strips apart), so any number of antimeridian crossings still draws as a single prim.
         if (currentData.outlineElements.size > 0) {
@@ -240,6 +251,7 @@ open class Path @JvmOverloads constructor(
     }
 
     protected open fun drawInterior(rc: RenderContext, drawState: DrawShapeState, cameraDistanceSq: Double) {
+        if (drawPass == DrawPass.HALO) return
         if (!activeAttributes.isDrawInterior || rc.isPickMode && !activeAttributes.isPickInterior) return
 
         // Configure the drawable to display the shape's extruded interior.

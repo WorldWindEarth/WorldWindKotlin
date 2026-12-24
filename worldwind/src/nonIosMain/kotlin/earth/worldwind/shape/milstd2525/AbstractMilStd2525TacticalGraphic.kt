@@ -17,10 +17,11 @@ abstract class AbstractMilStd2525TacticalGraphic(
     symbolID: String, boundingSector: Sector, modifiers: Map<String, String>?, attributes: Map<String, String>?
 ) : AbstractSurfaceRenderable(boundingSector), Highlightable {
     override var isHighlighted = false
-        set(value) {
-            field = value
-            reset()
-        }
+    /**
+     * Highlight look of this graphic. Only its halo applies, to every line, area and image of the graphic. If null,
+     * the halo of [graphicsOutlineWidth] and [graphicsOutlineColor] applies.
+     */
+    var highlightAttributes: ShapeAttributes? = null
     var symbolID = symbolID
         set(value) {
             field = value
@@ -67,17 +68,17 @@ abstract class AbstractMilStd2525TacticalGraphic(
         var labelScaleThreshold = 30.0
 
         /**
-         * Controls the Tactical Graphics outline width. If 0, then the outline is disabled.
+         * Controls the Tactical Graphics halo width. If 0, then the halo is disabled.
          */
         var graphicsOutlineWidth = 0.0f
 
         /**
-         * Controls the Tactical Graphics outline color. If null, then automatic contrast color will be used.
+         * Controls the Tactical Graphics halo color. If null, then automatic contrast color will be used.
          */
         var graphicsOutlineColor: Color? = null
 
         /**
-         * Controls the Tactical Graphics outline behavior. If true, then only highlighted graphics will be outlined.
+         * Controls the Tactical Graphics halo behavior. If true, then only highlighted graphics will have a halo.
          */
         var isOutlineHighlightedOnly = false
 
@@ -117,16 +118,54 @@ abstract class AbstractMilStd2525TacticalGraphic(
                     lodSector[lod] = Sector(sector) // Remember real bounding box based on LoD
                 }
             }
-            // Draw available shapes
+            // Draw every halo first and every stroke after, so no halo covers a stroke of this graphic
             for (renderable in shapes) {
                 if (renderable is Highlightable) renderable.isHighlighted = isHighlighted
+                if (isHighlighted) applyHalo(renderable)
                 if (renderable is Placemark) renderable.eyeDistanceScalingThreshold = eyeDistanceScalingThreshold
+                if (renderable is AbstractShape && !rc.isPickMode && drawsHalo(renderable)) {
+                    renderable.drawPass = DrawPass.HALO
+                    renderable.render(rc)
+                }
+            }
+            for (renderable in shapes) {
+                if (renderable is AbstractShape) renderable.drawPass = DrawPass.BODY
                 if (renderable !is Label || isHighlighted || currentScale <= labelScaleThreshold) renderable.render(rc)
             }
         }
     }
 
+    /** Tells whether [shape] has a halo this frame, so a graphic without one pays for no halo pass. */
+    private fun drawsHalo(shape: AbstractShape) =
+        (if (isHighlighted) shape.highlightAttributes ?: shape.attributes else shape.attributes).haloWidth > 0f
+
     protected abstract fun makeRenderables(rc: RenderContext, scale: Double): List<Renderable> // Platform dependent implementation
+
+    /**
+     * Gives [renderable] the halo of [highlightAttributes] through its own highlight bundle, made the first time. A
+     * graphic without highlight attributes takes the outline width and color, or else the contrast color of the line.
+     * An image's halo is drawn with the image, after the draped strokes, so it covers a stroke next to the image.
+     */
+    private fun applyHalo(renderable: Renderable) {
+        val width = highlightAttributes?.haloWidth ?: graphicsOutlineWidth
+        val color = highlightAttributes?.haloColor ?: graphicsOutlineColor
+        when (renderable) {
+            is AbstractShape -> {
+                val attributes = renderable.highlightAttributes
+                    ?: if (width > 0f) ShapeAttributes(renderable.attributes).also { renderable.highlightAttributes = it }
+                    else return
+                attributes.haloWidth = width
+                attributes.haloColor = color ?: renderable.attributes.haloColor
+            }
+            is Placemark -> {
+                val attributes = renderable.highlightAttributes
+                    ?: if (width > 0f) PlacemarkAttributes(renderable.attributes).also { renderable.highlightAttributes = it }
+                    else return
+                attributes.haloWidth = width
+                attributes.haloColor = color ?: renderable.attributes.haloColor
+            }
+        }
+    }
 
     protected fun reset() {
         lodBuffer.clear()
