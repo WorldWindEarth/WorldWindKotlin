@@ -4,6 +4,7 @@ import armyc2.c5isr.renderer.MilStdIconRenderer
 import armyc2.c5isr.renderer.utilities.*
 import earth.worldwind.shape.TextAttributes
 import java.awt.Font
+import java.awt.GraphicsEnvironment
 import java.awt.Toolkit
 import kotlin.math.roundToInt
 
@@ -18,7 +19,8 @@ actual object MilStd2525 {
     init {
         // Establish the default rendering values.
         val rendererSettings = RendererSettings.getInstance()
-        val dpi = Toolkit.getDefaultToolkit().screenResolution
+        // A headless JVM, such as a server or CI, has no screen to ask; assume a standard one.
+        val dpi = if (GraphicsEnvironment.isHeadless()) DEFAULT_DPI else Toolkit.getDefaultToolkit().screenResolution
         rendererSettings.defaultPixelSize = 36.dpToPx(dpi)
         rendererSettings.deviceDPI = dpi
         rendererSettings.outlineSPControlMeasures = false // Do not outline single point control measures
@@ -74,5 +76,8 @@ actual object MilStd2525 {
         )
     } ?: emptyMap()
 
-    private fun Int.dpToPx(dpi: Int) = (this * dpi / 96f).roundToInt()
+    /** The DPI a density-independent pixel is defined at, also assumed when there is no screen to ask. */
+    private const val DEFAULT_DPI = 96
+
+    private fun Int.dpToPx(dpi: Int) = (this * dpi / DEFAULT_DPI.toFloat()).roundToInt()
 }
