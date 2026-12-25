@@ -10,6 +10,7 @@ import earth.worldwind.util.Level
 import earth.worldwind.util.NumericArray
 import earth.worldwind.util.Tile
 import earth.worldwind.util.kgl.GL_ARRAY_BUFFER
+import kotlin.math.min
 import kotlin.math.sqrt
 
 /**
@@ -30,10 +31,20 @@ open class TerrainTile(sector: Sector, level: Level, row: Int, column: Int): Til
     protected val heights by lazy { FloatArray( (level.tileWidth + 2) * (level.tileHeight + 2)) }
     protected val heightGrid by lazy { FloatArray( level.tileWidth * level.tileHeight) }
     /**
-     * Minimum elevation value used by the BasicTessellator to determine the terrain mesh edge extension depth (skirt).
-     * This value is scaled by the vertical exaggeration when the terrain is generated.
+     * Ground one grid cell outside the tile and under its interior, in the layout of [points]: the ring is what the
+     * neighbours stand on, and relief shading reads the whole grid.
+     */
+    protected val outerHeights by lazy { FloatArray((level.tileWidth + 2) * (level.tileHeight + 2)) }
+    /**
+     * Elevation the skirt vertices are first placed at; [hangSkirt] keeps only their direction from the edge.
      */
     protected val minTerrainElevation = -Short.MAX_VALUE.toFloat()
+    /**
+     * Depth of the skirt, which hides the cracks between this tile and its neighbours, in grid cells of this tile.
+     * Set by the tessellator from [BasicTessellator.skirtDepth].
+     */
+    var skirtDepth = DEFAULT_SKIRT_DEPTH
+    protected var preparedSkirtDepth = Double.NaN
     protected var heightTimestamp = 0L
     protected var globeVE = 0.0
     protected var globeState: Globe.State? = null
@@ -66,14 +77,16 @@ open class TerrainTile(sector: Sector, level: Level, row: Int, column: Int): Til
             }
             if (rc.globe.is2D) {
                 heightGrid.fill(0f) // Do not show terrain in 2D, but keep height values in vertex for heatmap
+                outerHeights.fill(0f)
                 calcHeightLimits(globe) // Force calculate height limits for heatmap
-            }
+            } else getOuterElevationGrid(globe)
             updateHeightBufferKey()
         }
         val ve = rc.globe.verticalExaggeration
         val state = rc.globeState
         val offset = rc.globe.offset
-        if (timestamp != heightTimestamp || ve != globeVE || state != globeState || offset != globeOffset) {
+        if (timestamp != heightTimestamp || ve != globeVE || state != globeState || offset != globeOffset
+            || skirtDepth != preparedSkirtDepth) {
             val rowStride = (tileWidth + 2) * 3
             globe.geographicToCartesian(sector.centroidLatitude, sector.centroidLongitude, 0.0, origin)
             globe.geographicToCartesianGrid(
@@ -82,6 +95,7 @@ open class TerrainTile(sector: Sector, level: Level, row: Int, column: Int): Til
             globe.geographicToCartesianBorder(
                 sector, tileWidth + 2, tileHeight + 2, minTerrainElevation, origin, points
             )
+            hangSkirt(globe)
             computeLocalBounds()
             updatePointBufferKey()
             normalsDirty = true
@@ -90,6 +104,7 @@ open class TerrainTile(sector: Sector, level: Level, row: Int, column: Int): Til
         globeVE = ve
         globeState = state
         globeOffset = offset
+        preparedSkirtDepth = skirtDepth
         sortOrder = drawSortOrder(rc)
     }
 
@@ -155,27 +170,10 @@ open class TerrainTile(sector: Sector, level: Level, row: Int, column: Int): Til
         val cols = w + 2
         val rows = h + 2
         // One-cell-expanded grid: central differences everywhere, and same-level neighbours sample identical edge points (no seams).
-        val dLat = sector.deltaLatitude.inDegrees / (h - 1)
-        val dLon = sector.deltaLongitude.inDegrees / (w - 1)
-        val minLon = sector.minLongitude.inDegrees - dLon
-        val maxLon = sector.maxLongitude.inDegrees + dLon
-        // Raw constructor - Sector.set clamps max lat/lon, which would skew the whole grid's spacing.
-        val expandedSector = Sector(
-            fromDegrees(sector.minLatitude.inDegrees - dLat), fromDegrees(sector.maxLatitude.inDegrees + dLat),
-            fromDegrees(minLon), fromDegrees(maxLon),
-        )
         // Transient scratch - normals recompute only on elevation / globe-state changes.
-        val expHeights = FloatArray(rows * cols)
         val expPoints = FloatArray(rows * cols * 3)
-        // 2D globes render a flat mesh (prepare zeroes the height grid) - keep normals flat too.
-        if (!globe.is2D) {
-            globe.getElevationGrid(expandedSector, cols, rows, expHeights)
-            // Ring columns past the antimeridian read no coverage - re-fetch them wrapped.
-            if (minLon < -180.0) patchWrappedColumn(globe, expandedSector, expHeights, minLon + 360.0, 0)
-            if (maxLon > 180.0) patchWrappedColumn(globe, expandedSector, expHeights, maxLon - 360.0, cols - 1)
-            // A ring row past a pole keeps height 0 - only the degenerate pole-edge vertices see it.
-        }
-        globe.geographicToCartesianGrid(expandedSector, rows, cols, expHeights, origin, expPoints)
+        // 2D globes render a flat mesh (prepare zeroes the outer heights) - normals stay flat too.
+        globe.geographicToCartesianGrid(outerSector(), rows, cols, outerHeights, origin, expPoints)
         // Interior vertices occupy rows 1..h, cols 1..w; the surrounding ring is the skirt.
         for (r in 1..h) for (c in 1..w) {
             val vi = r * cols + c
@@ -223,6 +221,68 @@ open class TerrainTile(sector: Sector, level: Level, row: Int, column: Int): Til
         }
     }
 
+    /**
+     * Hangs each skirt vertex under its edge vertex, [skirtDepth] grid cells below the lower of the edge and the
+     * ground one cell outside, vertically exaggerated as the terrain is. A neighbour with no elevation there is then
+     * covered, and a coarser neighbour up to two levels apart is on slopes up to 45 degrees.
+     */
+    protected open fun hangSkirt(globe: Globe) {
+        val w = level.tileWidth
+        val h = level.tileHeight
+        val cols = w + 2
+        val cell = sector.deltaLatitude.inRadians * globe.equatorialRadius / (h - 1)
+        val depth = skirtDepth * cell
+        val ve = globe.verticalExaggeration
+        for (r in 0..h + 1) {
+            val step = if (r == 0 || r == h + 1) 1 else w + 1
+            for (c in 0..w + 1 step step) {
+                val edgeRow = r.coerceIn(1, h)
+                val edgeCol = c.coerceIn(1, w)
+                val ground = heightGrid[(edgeRow - 1) * w + edgeCol - 1]
+                val length = ve * (ground - min(ground, outerHeights[r * cols + c]) + depth)
+                hangSkirtVertex(r * cols + c, edgeRow * cols + edgeCol, length)
+            }
+        }
+    }
+
+    private fun hangSkirtVertex(skirt: Int, edge: Int, length: Double) {
+        val s = skirt * 3
+        val e = edge * 3
+        val dx = (points[s] - points[e]).toDouble()
+        val dy = (points[s + 1] - points[e + 1]).toDouble()
+        val dz = (points[s + 2] - points[e + 2]).toDouble()
+        val len = sqrt(dx * dx + dy * dy + dz * dz)
+        if (len == 0.0) return
+        val scale = length / len
+        points[s] = (points[e] + dx * scale).toFloat()
+        points[s + 1] = (points[e + 1] + dy * scale).toFloat()
+        points[s + 2] = (points[e + 2] + dz * scale).toFloat()
+    }
+
+    /** The tile's sector grown by one grid cell on each side, as [outerHeights] samples it. */
+    protected fun outerSector(): Sector {
+        val dLat = sector.deltaLatitude.inDegrees / (level.tileHeight - 1)
+        val dLon = sector.deltaLongitude.inDegrees / (level.tileWidth - 1)
+        // Raw constructor - Sector.set clamps max lat/lon, which would skew the whole grid's spacing.
+        return Sector(
+            fromDegrees(sector.minLatitude.inDegrees - dLat), fromDegrees(sector.maxLatitude.inDegrees + dLat),
+            fromDegrees(sector.minLongitude.inDegrees - dLon), fromDegrees(sector.maxLongitude.inDegrees + dLon),
+        )
+    }
+
+    protected open fun getOuterElevationGrid(globe: Globe) {
+        val cols = level.tileWidth + 2
+        val rows = level.tileHeight + 2
+        val expandedSector = outerSector()
+        val minLon = expandedSector.minLongitude.inDegrees
+        val maxLon = expandedSector.maxLongitude.inDegrees
+        globe.getElevationGrid(expandedSector, cols, rows, outerHeights)
+        // Ring columns past the antimeridian read no coverage - re-fetch them wrapped.
+        if (minLon < -180.0) patchWrappedColumn(globe, expandedSector, outerHeights, minLon + 360.0, 0)
+        if (maxLon > 180.0) patchWrappedColumn(globe, expandedSector, outerHeights, maxLon - 360.0, cols - 1)
+        // A ring row past a pole keeps height 0 - only the degenerate pole-edge vertices see it.
+    }
+
     private fun copyNormal(dst: Int, src: Int) {
         normals[dst * 3] = normals[src * 3]
         normals[dst * 3 + 1] = normals[src * 3 + 1]
@@ -261,6 +321,8 @@ open class TerrainTile(sector: Sector, level: Level, row: Int, column: Int): Til
     }
 
     companion object {
+        /** Skirt depth in grid cells that hid every crack in tests on steep slopes and in cities. */
+        const val DEFAULT_SKIRT_DEPTH = 4.0
         // Global monotonic counter — a re-created tile's first upload still beats its predecessor's cached version.
         private var bufferSequence = 0L
     }
