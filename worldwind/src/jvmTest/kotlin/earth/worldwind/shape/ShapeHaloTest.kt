@@ -14,8 +14,10 @@ import earth.worldwind.render.Color
 import earth.worldwind.render.RenderResourceCache
 import earth.worldwind.util.kgl.GL_DEPTH_BITS
 import earth.worldwind.util.kgl.Kgl
+import io.mockk.clearMocks
 import io.mockk.every
 import io.mockk.mockk
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotSame
@@ -50,6 +52,9 @@ class ShapeHaloTest {
         return (0 until queue.count).mapNotNull { queue.getDrawable(it) as? DrawableShape }
             .single { it.drawState.primCount > 0 }
     }
+
+    @AfterTest
+    fun forgetCalls() = clearMocks(gl)
 
     @Test
     fun theHaloIsDrawnBeforeTheOutlineOverTheSameElementsWiderByItsWidthOnEachSide() {

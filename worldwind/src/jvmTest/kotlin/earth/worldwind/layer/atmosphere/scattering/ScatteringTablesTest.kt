@@ -2,6 +2,7 @@ package earth.worldwind.layer.atmosphere.scattering
 
 import earth.worldwind.draw.DrawContext
 import earth.worldwind.util.kgl.*
+import io.mockk.clearMocks
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -26,6 +27,9 @@ class ScatteringTablesTest {
     }
     private val dc = DrawContext(gl)
     private val tables = ScatteringTables()
+
+    @AfterTest
+    fun forgetCalls() = clearMocks(gl)
 
     private fun precomputeToTheEnd(): Int {
         var frames = 0

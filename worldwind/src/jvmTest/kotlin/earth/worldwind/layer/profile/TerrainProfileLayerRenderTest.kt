@@ -9,12 +9,14 @@ import earth.worldwind.geom.Location
 import earth.worldwind.geom.Position
 import earth.worldwind.render.RenderResourceCache
 import earth.worldwind.util.kgl.Kgl
+import io.mockk.clearMocks
 import io.mockk.mockk
 import kotlin.test.*
 
 /** Renders the layer through the engine with a stub GL and checks what it draws and how it takes clicks. */
 class TerrainProfileLayerRenderTest {
-    private val engine = WorldWind(mockk<Kgl>(relaxed = true), RenderResourceCache()).apply {
+    private val gl = mockk<Kgl>(relaxed = true)
+    private val engine = WorldWind(gl, RenderResourceCache()).apply {
         setupViewport(800, 600, 1f)
         camera.position.set(30.0.degrees, (-85.0).degrees, 3e5)
     }
@@ -30,6 +32,9 @@ class TerrainProfileLayerRenderTest {
 
     /** A click on a point given from the bottom left, as the graph is laid out. */
     private fun click(x: Double, y: Double) = layer.handleClick(x, 600 - y, 600)
+
+    @AfterTest
+    fun forgetCalls() = clearMocks(gl)
 
     @Test
     fun aProfileAcrossTheViewDrawsItsGraphAndItsGroundLine() {

@@ -17,9 +17,11 @@ import earth.worldwind.render.RenderResourceCache
 import earth.worldwind.render.image.ImageSource
 import earth.worldwind.util.kgl.GL_DEPTH_BITS
 import earth.worldwind.util.kgl.Kgl
+import io.mockk.clearMocks
 import io.mockk.every
 import io.mockk.mockk
 import java.awt.image.BufferedImage
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -47,6 +49,9 @@ class PlacemarkHaloTest {
         val queue = frame.also { engine.renderFrame(it) }.drawableQueue
         return (0 until queue.count).mapNotNull { queue.getDrawable(it) }
     }
+
+    @AfterTest
+    fun forgetCalls() = clearMocks(gl)
 
     @Test
     fun theHaloIsDrawnBeforeTheImageWiderByItsWidthOnEachSide() {

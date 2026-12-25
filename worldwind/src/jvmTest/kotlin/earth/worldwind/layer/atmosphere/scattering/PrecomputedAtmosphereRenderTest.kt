@@ -10,6 +10,7 @@ import earth.worldwind.layer.atmosphere.DrawableGroundAtmosphere
 import earth.worldwind.layer.atmosphere.DrawableSkyAtmosphere
 import earth.worldwind.render.RenderResourceCache
 import earth.worldwind.util.kgl.*
+import io.mockk.clearMocks
 import io.mockk.every
 import io.mockk.mockk
 import kotlin.test.*
@@ -44,6 +45,9 @@ class PrecomputedAtmosphereRenderTest {
     }
 
     private fun tables() = engine.renderResourceCache[ScatteringTables.KEY] as ScatteringTables
+
+    @AfterTest
+    fun forgetCalls() = clearMocks(gl)
 
     @Test
     fun theAnalyticAtmosphereIsTheDefault() {

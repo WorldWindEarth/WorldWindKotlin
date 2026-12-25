@@ -15,6 +15,7 @@ import earth.worldwind.render.Color
 import earth.worldwind.render.RenderResourceCache
 import earth.worldwind.shape.ShapeAttributes
 import earth.worldwind.util.kgl.Kgl
+import io.mockk.clearMocks
 import io.mockk.mockk
 import kotlin.test.*
 
@@ -25,7 +26,8 @@ class OsmBuildingsTileRenderTest {
         val building = OsmBuilding("1", corners.map { (lat, lon) -> Position.fromDegrees(lat, lon, 0.0) }, height = 100.0)
         addRenderable(OsmBuildingsTile(listOf(building), attributes))
     }
-    private val engine = WorldWind(mockk<Kgl>(relaxed = true), RenderResourceCache()).apply {
+    private val gl = mockk<Kgl>(relaxed = true)
+    private val engine = WorldWind(gl, RenderResourceCache()).apply {
         setupViewport(800, 600, 2f)
         camera.position.set(0.0.degrees, 0.0.degrees, 1e4)
         layers.addLayer(AtmosphereLayer())
@@ -39,6 +41,9 @@ class OsmBuildingsTileRenderTest {
         assertTrue(building >= 0)
         return building < drawables.indexOfFirst { it is DrawableSkyAtmosphere }
     }
+
+    @AfterTest
+    fun forgetCalls() = clearMocks(gl)
 
     @Test
     fun opaqueBuildingsAreDrawnBeforeTheSkyForItsCloudsToCoverThem() = assertTrue(isDrawnBeforeTheSky())
