@@ -16,8 +16,10 @@ import earth.worldwind.shape.AbstractShape
 import earth.worldwind.shape.ShapeAttributes
 import earth.worldwind.util.kgl.GL_DEPTH_BITS
 import earth.worldwind.util.kgl.Kgl
+import io.mockk.clearMocks
 import io.mockk.every
 import io.mockk.mockk
+import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -71,6 +73,9 @@ class TacticalGraphicHaloTest {
         }
     )
     private val green = Color(0f, 0.9f, 0.46f, 1f)
+
+    @AfterTest
+    fun forgetCalls() = clearMocks(gl)
 
     @BeforeTest
     fun addGraphic() {

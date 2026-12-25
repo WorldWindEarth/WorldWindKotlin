@@ -21,6 +21,7 @@ import earth.worldwind.render.RenderResourceCache
 import earth.worldwind.render.program.BasicTextureProgram
 import earth.worldwind.shape.ShapeAttributes
 import earth.worldwind.util.kgl.*
+import io.mockk.clearMocks
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -56,6 +57,9 @@ class OitRenderablesTest {
         model.offer(rc, 1.0)
         return (0 until queue.count).mapNotNull { queue.getDrawable(it) }
     }
+
+    @AfterTest
+    fun forgetCalls() = clearMocks(gl)
 
     @Test
     fun aModelDrawsItsTranslucentEntitiesInThePassAndTheRestInTheQueue() {

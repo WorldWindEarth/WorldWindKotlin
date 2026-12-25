@@ -6,6 +6,7 @@ import earth.worldwind.render.buffer.BufferPool
 import earth.worldwind.render.program.BasicShaderProgram
 import earth.worldwind.util.BasicPool
 import earth.worldwind.util.kgl.*
+import io.mockk.clearMocks
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -34,6 +35,9 @@ class DrawableScreenTrianglesTest {
         drawable.draw(dc)
         return triangles.vertexFloats / 2
     }
+
+    @AfterTest
+    fun forgetCalls() = clearMocks(gl)
 
     @Test
     fun aSmallGraphDrawsEachPartFromOneUpload() {

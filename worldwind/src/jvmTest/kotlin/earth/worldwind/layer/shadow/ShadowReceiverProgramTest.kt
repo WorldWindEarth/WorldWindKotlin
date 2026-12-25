@@ -2,6 +2,7 @@ package earth.worldwind.layer.shadow
 
 import earth.worldwind.draw.DrawContext
 import earth.worldwind.util.kgl.*
+import io.mockk.clearMocks
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -14,6 +15,9 @@ class ShadowReceiverProgramTest {
     }
     private val program = mockk<ShadowReceiverProgram>(relaxed = true)
     private val dc = DrawContext(gl).apply { shadowState = ShadowState().also { it.isReady = true } }
+
+    @AfterTest
+    fun forgetCalls() = clearMocks(gl)
 
     @Test
     fun aShapeWithoutShadowsFindsShadowMapsOnTheirUnitsAfterAPassThatTookThem() {
