@@ -442,7 +442,7 @@ open class TriangleShaderProgram(
     }
 
     fun loadScreen(screenX : Float, screenY : Float) {
-        if ((this.screenX != screenX) and (this.screenY != screenY) ) {
+        if (this.screenX != screenX || this.screenY != screenY) {
             this.screenX = screenX
             this.screenY = screenY
             gl.uniform4f(screenId, this.screenX, this.screenY, 1f / screenX, 1f / screenY)
