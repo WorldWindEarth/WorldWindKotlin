@@ -79,6 +79,14 @@ open class WorldWind @JvmOverloads constructor(
      */
     val viewport = Viewport()
     /**
+     * Screen point the camera looks at, relative to the bottom-left corner of the [viewport]. The viewport center by
+     * default. Move it to center the globe in the part of the viewport that is not covered by user interface: the scene
+     * still fills the whole viewport. Points outside the viewport are moved to its edge.
+     *
+     * Request a redraw after changing it.
+     */
+    var viewCenter = Offset.center()
+    /**
      * Keep pixel scale when changing the height of viewport by adapting field of view
      */
     var isKeepScale = true
@@ -169,6 +177,7 @@ open class WorldWind @JvmOverloads constructor(
     private val scratchProjection = Matrix4()
     private val scratchPoint = Vec3()
     private val scratchRay = Line()
+    private val scratchCenter = Vec2()
     // Cached collision-relevant globe state. A change in any of these can leave the camera under terrain,
     // so we re-run [clampCameraToTerrain] on the frame the change is observed.
     private var lastGlobeState = globe.state
@@ -260,7 +269,7 @@ open class WorldWind @JvmOverloads constructor(
      * Get look at orientation and range based on current camera position and specified geographic position
      *
      * @param result Pre-allocated look at object
-     * @param lookAtPosition Custom "look at" position. Terrain position on viewport center will be used by default.
+     * @param lookAtPosition Custom "look at" position. Terrain position on [viewCenter] will be used by default.
      * @return Look at orientation and range based on current camera position and specified geographic position
      */
     open fun cameraAsLookAt(result: LookAt, lookAtPosition: Position? = null): LookAt {
@@ -268,13 +277,20 @@ open class WorldWind @JvmOverloads constructor(
             cameraToViewingTransform(scratchModelview)
             globe.geographicToCartesian(lookAtPosition.latitude, lookAtPosition.longitude, lookAtPosition.altitude, scratchPoint)
             result.position.copy(lookAtPosition)
-        } else if (viewport.isEmpty || !pickTerrainPosition(viewport.width / 2.0, viewport.height / 2.0, result.position)) {
-            // Use point on horizon as a backup
+        } else {
+            // Follow the camera's forward axis instead of a screen point: whichever projection a subclass builds, the
+            // look-at position must lie on this axis, or the camera set back from the look-at would move.
             cameraToViewingTransform(scratchModelview)
             scratchModelview.extractEyePoint(scratchRay.origin)
             scratchModelview.extractForwardVector(scratchRay.direction)
-            val cameraPosition = globe.getAbsolutePosition(camera.position, camera.altitudeMode)
-            scratchRay.pointAt(globe.horizonDistance(cameraPosition.altitude), scratchPoint)
+            val isOnTerrain = !viewport.isEmpty && frameController.lastTerrains.values.any {
+                it.intersect(scratchRay, scratchPoint)
+            }
+            if (!isOnTerrain) {
+                // Use point on horizon as a backup
+                val cameraPosition = globe.getAbsolutePosition(camera.position, camera.altitudeMode)
+                scratchRay.pointAt(globe.horizonDistance(cameraPosition.altitude), scratchPoint)
+            }
             globe.cartesianToGeographic(scratchPoint.x, scratchPoint.y, scratchPoint.z, result.position)
         }
         globe.cartesianToLocalTransform(scratchPoint.x, scratchPoint.y, scratchPoint.z, scratchProjection)
@@ -603,6 +619,7 @@ open class WorldWind @JvmOverloads constructor(
 //        frame.infiniteProjection.setToInfiniteProjection(viewport.width, viewport.height, camera.fieldOfView, 1.0)
 //        frame.infiniteProjection.multiplyByMatrix(frame.modelview)
         rc.viewport.copy(frame.viewport)
+        viewCenterOffset(rc.viewCenter)
         rc.projection.copy(frame.projection)
         rc.modelview.copy(frame.modelview)
         rc.modelviewProjection.setToMultiply(frame.projection, frame.modelview)
@@ -824,7 +841,25 @@ open class WorldWind @JvmOverloads constructor(
         dc.reset()
     }
 
+    /**
+     * Computes the offset of the [viewCenter] from the viewport center in normalized device coordinates, as
+     * [Matrix4.offsetProjectionCenter] takes it. Subclasses which build their own projection in
+     * [computeViewingTransform] must apply this offset to it.
+     */
+    protected fun viewCenterOffset(result: Vec2): Vec2 {
+        if (viewport.isEmpty) return result.set(0.0, 0.0)
+        val width = viewport.width.toDouble()
+        val height = viewport.height.toDouble()
+        viewCenter.offsetForSize(width, height, result)
+        return result.set(
+            (2.0 * result.x / width - 1.0).coerceIn(-1.0, 1.0),
+            (2.0 * result.y / height - 1.0).coerceIn(-1.0, 1.0)
+        )
+    }
+
     protected open fun computeViewingTransform(projection: Matrix4, modelview: Matrix4) {
+        viewCenterOffset(scratchCenter)
+
         // Compute the clip plane distances. The near distance is set to a large value that does not clip the globe's
         // surface. The far distance is set to the smallest value that does not clip the atmosphere.
         val eyeAltitude = globe.getAbsolutePosition(camera.position, camera.altitudeMode).altitude * globe.verticalExaggeration
@@ -847,13 +882,18 @@ open class WorldWind @JvmOverloads constructor(
         ) * globe.verticalExaggeration
         if (distanceToSurface > 0) {
             val tanHalfFov = tan(0.5 * camera.fieldOfView.inRadians)
-            val maxNearDistance = distanceToSurface / (2 * sqrt(2 * tanHalfFov * tanHalfFov + 1))
+            // The frustum is wider on the side opposite to the shifted view center.
+            val sideX = 1 + abs(scratchCenter.x)
+            val sideY = 1 + abs(scratchCenter.y)
+            val cornerFactor = sideX * sideX + sideY * sideY
+            val maxNearDistance = distanceToSurface / (2 * sqrt(cornerFactor * tanHalfFov * tanHalfFov + 1))
             if (near > maxNearDistance) near = maxNearDistance
         }
         if (near < 1) near = 1.0
 
         // Compute a perspective projection matrix given the WorldWindow's viewport, field of view, and clip distances.
         projection.setToPerspectiveProjection(viewport.width, viewport.height, camera.fieldOfView, near, far)
+        projection.offsetProjectionCenter(scratchCenter.x, scratchCenter.y)
 
         // Compute a Cartesian transform matrix from the Camera.
         cameraToViewingTransform(modelview)

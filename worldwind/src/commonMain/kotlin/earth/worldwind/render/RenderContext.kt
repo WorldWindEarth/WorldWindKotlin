@@ -206,6 +206,11 @@ open class RenderContext {
      *  [DrawContext.groundOverlaySurfaces] via [earth.worldwind.frame.Frame]. */
     val groundOverlaySurfaces = mutableListOf<earth.worldwind.draw.GroundOverlaySurface>()
     val viewport = Viewport()
+    /**
+     * Offset of [earth.worldwind.WorldWind.viewCenter] from the viewport center in normalized device coordinates.
+     * Unlike the center of [projection], it does not include the offset of a stereo eye.
+     */
+    val viewCenter = Vec2()
     val projection = Matrix4()
     val modelview = Matrix4()
     val modelviewProjection = Matrix4()

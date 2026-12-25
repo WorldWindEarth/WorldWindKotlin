@@ -282,6 +282,9 @@ open class ShadowLayer : AbstractLayer("Shadow") {
         // Frustum tangents at unit depth from the projection: m[5] = 1/tan(fovY/2), m[0] = m[5]/aspect.
         val tanHalfFovY = 1.0 / pm[5]
         val aspect = pm[5] / pm[0]
+        // Slope of the frustum axis: zero unless the projection is off-axis (shifted view center, stereo eye).
+        val axisX = pm[2] / pm[0]
+        val axisY = pm[6] / pm[5]
 
         // Sticky light anchor: camera-derived suns rotate in ECEF on every pan, and any
         // light rotation re-phases the snap grid (light-frame coordinates sit at ECEF
@@ -319,7 +322,7 @@ open class ShadowLayer : AbstractLayer("Shadow") {
             val sliceNear = splits[i]
             val sliceFar = splits[i + 1]
             if (sliceFar <= sliceNear) continue
-            if (computeCascade(rc, i, sliceNear, sliceFar, tanHalfFovY, aspect)) anyValid = true
+            if (computeCascade(rc, i, sliceNear, sliceFar, tanHalfFovY, aspect, axisX, axisY)) anyValid = true
         }
         if (!anyValid) return // all cascades degenerate — no shadows this frame
 
@@ -374,23 +377,29 @@ open class ShadowLayer : AbstractLayer("Shadow") {
         sliceFar: Double,
         tanHalfFovY: Double,
         aspect: Double,
+        axisX: Double,
+        axisY: Double,
     ): Boolean {
         val cascade = shadowState.cascades[cascadeIndex]
 
-        // 8 view-space slice corners (-Z forward; y = d * tanHalfFovY, x = aspect * y).
+        // 8 view-space slice corners (-Z forward; y = d * tanHalfFovY, x = aspect * y) around the frustum axis.
         val nearY = sliceNear * tanHalfFovY
         val nearX = nearY * aspect
         val farY = sliceFar * tanHalfFovY
         val farX = farY * aspect
+        val nearAxisX = sliceNear * axisX
+        val nearAxisY = sliceNear * axisY
+        val farAxisX = sliceFar * axisX
+        val farAxisY = sliceFar * axisY
         // 0..3 near-plane corners, 4..7 far-plane corners.
-        sliceCorners[0].set(-nearX, -nearY, -sliceNear)
-        sliceCorners[1].set(+nearX, -nearY, -sliceNear)
-        sliceCorners[2].set(+nearX, +nearY, -sliceNear)
-        sliceCorners[3].set(-nearX, +nearY, -sliceNear)
-        sliceCorners[4].set(-farX, -farY, -sliceFar)
-        sliceCorners[5].set(+farX, -farY, -sliceFar)
-        sliceCorners[6].set(+farX, +farY, -sliceFar)
-        sliceCorners[7].set(-farX, +farY, -sliceFar)
+        sliceCorners[0].set(nearAxisX - nearX, nearAxisY - nearY, -sliceNear)
+        sliceCorners[1].set(nearAxisX + nearX, nearAxisY - nearY, -sliceNear)
+        sliceCorners[2].set(nearAxisX + nearX, nearAxisY + nearY, -sliceNear)
+        sliceCorners[3].set(nearAxisX - nearX, nearAxisY + nearY, -sliceNear)
+        sliceCorners[4].set(farAxisX - farX, farAxisY - farY, -sliceFar)
+        sliceCorners[5].set(farAxisX + farX, farAxisY - farY, -sliceFar)
+        sliceCorners[6].set(farAxisX + farX, farAxisY + farY, -sliceFar)
+        sliceCorners[7].set(farAxisX - farX, farAxisY + farY, -sliceFar)
         // View → world.
         for (corner in sliceCorners) corner.multiplyByMatrix(viewToWorld)
 
@@ -405,11 +414,26 @@ open class ShadowLayer : AbstractLayer("Shadow") {
             (farSq - nearSq) / (2.0 * (sliceFar - sliceNear)) + (sliceFar + sliceNear) * 0.5
         ).coerceIn(sliceNear, sliceFar)
         val farDelta = sliceFar - centerDistance
-        val sphereRadius = ladderCeil(sqrt(farSq + farDelta * farDelta), RADIUS_LADDER_BASE)
+        // The centre lies on the frustum axis, which leans off the slice normal in an off-axis projection: the slice
+        // ends are then shifted sideways from the centre, and either of them may hold the farthest corner.
+        val nearDelta = centerDistance - sliceNear
+        val farCornerX = farX + farDelta * abs(axisX)
+        val farCornerY = farY + farDelta * abs(axisY)
+        val nearCornerX = nearX + nearDelta * abs(axisX)
+        val nearCornerY = nearY + nearDelta * abs(axisY)
+        val sphereRadius = ladderCeil(
+            sqrt(
+                max(
+                    farCornerX * farCornerX + farCornerY * farCornerY + farDelta * farDelta,
+                    nearCornerX * nearCornerX + nearCornerY * nearCornerY + nearDelta * nearDelta
+                )
+            ), RADIUS_LADDER_BASE
+        )
 
         // Light-eye-rotated coordinates of the sphere centre (xy drives the ortho window)
         // and the slice corners' light-depth extent (z drives the depth window).
-        scratchVec.set(0.0, 0.0, -centerDistance).multiplyByMatrix(viewToWorld).multiplyByMatrix(lightRotation)
+        scratchVec.set(centerDistance * axisX, centerDistance * axisY, -centerDistance)
+            .multiplyByMatrix(viewToWorld).multiplyByMatrix(lightRotation)
         var cx = scratchVec.x
         var cy = scratchVec.y
         var zMin = Double.POSITIVE_INFINITY

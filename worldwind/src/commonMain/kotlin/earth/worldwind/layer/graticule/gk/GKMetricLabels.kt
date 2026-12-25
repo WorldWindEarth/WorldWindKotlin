@@ -79,8 +79,8 @@ class GKMetricLabels(private val layer: GKGraticuleLayer) {
         (yLabel / 1E6).toInt() != GKLayerHelper.getZone(point.longitude)
 
     private fun labelLineIntersectionPoint(rc: RenderContext): Pair<Double, Double> {
-        val eastingOffset = rc.viewport.width * rc.pixelSize / 4
-        val northOffset = rc.viewport.height * rc.pixelSize / 4
+        val eastingOffset = rc.viewport.width * rc.pixelSize * layer.labelInsetX(rc)
+        val northOffset = rc.viewport.height * rc.pixelSize * layer.labelInsetY(rc)
         val lookAtPosition = rc.lookAtPosition ?: rc.camera.position
         val centerGK = layer.transformFromWGS(
             Position(lookAtPosition.latitude, lookAtPosition.longitude, 0.0)

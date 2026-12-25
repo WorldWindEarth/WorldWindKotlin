@@ -85,8 +85,8 @@ internal class UTMMetricScaleSupport(private val layer: AbstractUTMGraticuleLaye
         val lookAtPosition = rc.lookAtPosition ?: return
 
         // Compute easting and northing label offsets
-        val eastingOffset = rc.viewport.width * rc.pixelSize * OFFSET_FACTOR_X / 2
-        val northingOffset = rc.viewport.height * rc.pixelSize * OFFSET_FACTOR_Y / 2
+        val eastingOffset = -rc.viewport.width * rc.pixelSize * layer.labelInsetX(rc)
+        val northingOffset = -rc.viewport.height * rc.pixelSize * layer.labelInsetY(rc)
         // Derive labels center pos from the view center
         val labelEasting: Double
         var labelNorthing: Double
@@ -199,8 +199,6 @@ internal class UTMMetricScaleSupport(private val layer: AbstractUTMGraticuleLaye
     }
 
     companion object {
-        private const val OFFSET_FACTOR_X = -.5
-        private const val OFFSET_FACTOR_Y = -.5
         private const val VISIBLE_DISTANCE_FACTOR = 5.0
     }
 }
