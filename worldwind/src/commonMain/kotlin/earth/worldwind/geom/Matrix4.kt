@@ -1144,6 +1144,29 @@ open class Matrix4 private constructor(
     fun offsetProjectionDepth(depthOffset: Double) = apply { m[10] *= 1 + depthOffset }
 
     /**
+     * Shifts the center of this projection matrix across the viewport, so that the viewer's forward direction maps to
+     * the shifted point instead of the viewport center. The eye position and the viewing direction do not change: a
+     * perspective projection becomes an off-axis one, whose frustum is wider on one side.
+     * <br>
+     * Offsets are in normalized device coordinates, where the viewport spans from -1 to 1: positive X shifts the scene
+     * to the right and positive Y shifts it up. Successive offsets add up, so the horizontal offset of a stereo eye may
+     * be applied on top of a shifted view center.
+     * <br>
+     * The result of this method is undefined if this matrix is not a projection matrix.
+     *
+     * @param x the horizontal offset in normalized device coordinates
+     * @param y the vertical offset in normalized device coordinates
+     *
+     * @return this matrix with its components adjusted to account for the specified center offset
+     */
+    fun offsetProjectionCenter(x: Double, y: Double) = apply {
+        for (i in 0..3) {
+            m[i] += x * m[12 + i]
+            m[4 + i] += y * m[12 + i]
+        }
+    }
+
+    /**
      * Returns this viewing matrix's eye point. In model coordinates, a viewing matrix's eye point is the point the
      * viewer is looking from and maps to the center of the screen.
      * <br>

@@ -27,6 +27,8 @@ abstract class AbstractGraticuleLayer(name: String): AbstractLayer(name) {
     private var lastCameraHeading = 0.0
     private var lastCameraTilt = 0.0
     private var lastFOV = 0.0
+    private var lastCenterX = 0.0
+    private var lastCenterY = 0.0
     private var lastVE = 0.0
     private var lastGlobeState: Globe.State? = null
     private var lastGlobeOffset: Globe.Offset? = null
@@ -194,6 +196,7 @@ abstract class AbstractGraticuleLayer(name: String): AbstractLayer(name) {
      * Determines whether the grid should be updated. It returns true if:
      * the eye has moved more than 1% of its altitude above ground;
      * the view FOV, heading or pitch have changed more than 1 degree;
+     * the view center has moved more than 1% of the viewport;
      * vertical exaggeration has changed.
      *
      * @return true if the graticule should be updated.
@@ -202,6 +205,7 @@ abstract class AbstractGraticuleLayer(name: String): AbstractLayer(name) {
         if (abs(lastCameraHeading - rc.camera.heading.inDegrees) > 1) return true
         if (abs(lastCameraTilt - rc.camera.tilt.inDegrees) > 1) return true
         if (abs(lastFOV - rc.camera.fieldOfView.inDegrees) > 1) return true
+        if (abs(lastCenterX - rc.viewCenter.x) > 0.02 || abs(lastCenterY - rc.viewCenter.y) > 0.02) return true
         if (rc.cameraPoint.distanceTo(lastCameraPoint) > computeAltitudeAboveGround(rc) / 100) return true
         if (rc.globeState != lastGlobeState) return true
         if (rc.globe.verticalExaggeration != lastVE) return true
@@ -212,18 +216,29 @@ abstract class AbstractGraticuleLayer(name: String): AbstractLayer(name) {
         removeAllRenderables()
         lastCameraPoint.copy(rc.cameraPoint)
         lastFOV = rc.camera.fieldOfView.inDegrees
+        lastCenterX = rc.viewCenter.x
+        lastCenterY = rc.viewCenter.y
         lastCameraHeading = rc.camera.heading.inDegrees
         lastCameraTilt = rc.camera.tilt.inDegrees
         lastGlobeState = rc.globeState
         lastVE = rc.globe.verticalExaggeration
     }
 
+    /**
+     * Distance from the view center to the labels, as a fraction of the viewport width: a half of the way to the nearest
+     * side of the viewport, so the labels stay on the screen wherever the center is.
+     */
+    internal fun labelInsetX(rc: RenderContext) = (1.0 - abs(rc.viewCenter.x)) / 4.0
+
+    /** The same as [labelInsetX] for the viewport height. */
+    internal fun labelInsetY(rc: RenderContext) = (1.0 - abs(rc.viewCenter.y)) / 4.0
+
     fun computeLabelOffset(rc: RenderContext): Location {
         return rc.lookAtPosition?.let {
-            val labelOffset = toDegrees(rc.pixelSize / rc.globe.equatorialRadius * rc.viewport.width / 4)
+            val viewportDegrees = toDegrees(rc.pixelSize / rc.globe.equatorialRadius * rc.viewport.width)
             Location(
-                it.latitude.minusDegrees(labelOffset).normalizeLatitude().coerceIn(MIN_LAT, MAX_LAT),
-                it.longitude.minusDegrees(labelOffset).normalizeLongitude()
+                it.latitude.minusDegrees(viewportDegrees * labelInsetY(rc)).normalizeLatitude().coerceIn(MIN_LAT, MAX_LAT),
+                it.longitude.minusDegrees(viewportDegrees * labelInsetX(rc)).normalizeLongitude()
             )
         } ?: rc.camera.position
     }
