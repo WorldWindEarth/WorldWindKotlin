@@ -11,6 +11,7 @@ import earth.worldwind.render.program.TriangleShaderProgram
 import earth.worldwind.util.Pool
 import earth.worldwind.util.kgl.*
 import kotlin.jvm.JvmStatic
+import kotlin.math.cos
 
 open class DrawableSurfaceShape protected constructor(): Drawable {
     var offset = Globe.Offset.Center
@@ -54,6 +55,19 @@ open class DrawableSurfaceShape protected constructor(): Drawable {
          * The tile is the key's high half; the low half is one to one with the group for a given
          * batch and offset, and with the batch and offset for a given group.
          */
+        /**
+         * The width the line program takes for a tile texture of [width] by [height] pixels over [sector]. The
+         * texture maps degrees to pixels linearly, but a degree of longitude on the ground is the cosine of the
+         * latitude of a degree of latitude: given the plain width, the program would offset lines and square their
+         * dash ends at right angles in the texture, which are oblique on the ground, and draw lines along a meridian
+         * thinner. Widths stay in the texture's vertical pixels.
+         */
+        internal fun groundScreenWidth(width: Int, height: Int, sector: Sector): Float {
+            val groundDegreesPerPixelX = sector.deltaLongitude.inDegrees * cos(sector.centroidLatitude.inRadians) / width
+            val degreesPerPixelY = sector.deltaLatitude.inDegrees / height
+            return (width * groundDegreesPerPixelX / degreesPerPixelY).toFloat()
+        }
+
         internal fun tileKey(sector: Sector, offset: Globe.Offset, group: Int, batch: Int) =
             (sector.hashCode().toLong() shl 32) or
                 (((group * BATCH_SPAN + batch) * OFFSETS + offset.ordinal).toLong() and 0xFFFFFFFFL)
@@ -241,7 +255,11 @@ open class DrawableSurfaceShape protected constructor(): Drawable {
                 0.0
             )
             program.loadClipDistance((textureMvpMatrix.m[11] / (textureMvpMatrix.m[10] - 1.0)).toFloat() / 2.0f) // set value here, but matrix is orthographic and shader clipping won't work as vertices projected orthographically always have .w == 1
-            program.loadScreen(colorAttachment.width.toFloat(), colorAttachment.height.toFloat())
+            // Lines are offset and their dashes squared in ground proportions, not the texture's
+            program.loadScreen(
+                groundScreenWidth(colorAttachment.width, colorAttachment.height, terrainSector),
+                colorAttachment.height.toFloat()
+            )
             for (idx in scratchList.indices) {
                 val shape = scratchList[idx]
                 if (shape.drawState.vertexBuffer?.bindBuffer(dc) != true) continue  // vertex buffer unspecified or failed to bind
