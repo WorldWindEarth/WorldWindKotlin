@@ -2,6 +2,7 @@ package earth.worldwind.draw
 
 import earth.worldwind.PickedObjectList
 import earth.worldwind.geom.Matrix4
+import earth.worldwind.geom.Sector
 import earth.worldwind.geom.Vec2
 import earth.worldwind.geom.Vec3
 import earth.worldwind.geom.Viewport
@@ -27,7 +28,19 @@ import kotlin.time.TimeSource
 
 /** A composited surface-shape RTT texture plus the shape-set content hash it was rendered for, so a
  *  terrain tile can keep reusing its last complete texture until its shapes change AND finish uploading. */
-class SurfaceTileTexture(val texture: Texture, val contentHash: Int)
+class SurfaceTileTexture(val texture: Texture, val contentHash: Int) {
+    /** Frames in a row this texture was kept although the tile's shapes had changed. */
+    internal var framesDeferred = 0
+    /** Whether this frame keeps the texture although the tile's shapes have changed. */
+    internal var isDeferred = false
+    /** Batches of its group in the frame when the texture last matched its shapes: with another number of them, the
+     *  texture may be of the batch that had this one's place before. */
+    internal var batchCount = 0
+    /** Sectors of the shapes the texture shows, without those inside another; a limited number of them. */
+    internal val coverage = ArrayList<Sector>()
+    /** Sectors of the shapes the texture shows which [coverage] had no room for. */
+    internal val moreCoverage = HashSet<Sector>()
+}
 
 open class DrawContext(val gl: Kgl) {
     companion object {
@@ -45,6 +58,8 @@ open class DrawContext(val gl: Kgl) {
          *  1024² RGBA+mip). Bounds GPU memory regardless of how many terrain tiles are panned through;
          *  sized to hold a typical visible terrain-tile set plus a pan margin. */
         const val SURFACE_SHAPE_CACHE_BYTES = 192L * 1024L * 1024L
+        /** Default of [maxSurfaceShapeUpdates]. */
+        const val DEFAULT_MAX_SURFACE_SHAPE_UPDATES = 2
         /**
          * Sample count for the multisample framebuffer. 4× MSAA is broadly supported across
          * desktop GL 3+ and OpenGL ES 3.0+ (Android API 18+). Effective sample count is
@@ -618,6 +633,20 @@ open class DrawContext(val gl: Kgl) {
      * per group ([DrawableSurfaceShape.batchGroup] of a batch's first shape, its layer).
      */
     private val surfaceShapeBatches = HashMap<Int, Int>()
+    /** All batches of static surface shapes in the drawable queue per group; empty until asked for in a pass. */
+    private val surfaceShapeBatchCounts = HashMap<Int, Int>()
+
+    /**
+     * The most terrain tiles a frame composites static surface shapes for again because the shapes on them changed, as
+     * those of vector tiles do on many tiles at once in a zoom. The other changed tiles keep their last texture until
+     * their turn, those waiting longest first. Tiles with no texture yet, with a shape where the last texture shows
+     * none, or whose layer now has another number of batches, are always composited, and count towards the limit. At
+     * least one waiting tile is updated per batch.
+     * Shapes with [DrawableSurfaceShape.isDynamic] never wait. [Int.MAX_VALUE] updates every changed tile at once.
+     */
+    var maxSurfaceShapeUpdates = DEFAULT_MAX_SURFACE_SHAPE_UPDATES
+    /** Terrain tiles composited in this frame through [surfaceShapeTiles]. */
+    internal var surfaceShapeUpdates = 0
 
     /**
      * The place in [surfaceShapeTiles] of the next batch of static surface shapes of [group]: its
@@ -631,8 +660,30 @@ open class DrawContext(val gl: Kgl) {
         return batch
     }
 
+    /** The number of batches of static surface shapes [group] has in the whole drawable queue, drawn or not yet. */
+    internal fun surfaceShapeBatchCount(group: Int): Int {
+        if (surfaceShapeBatchCounts.isEmpty()) countSurfaceShapeBatches()
+        return surfaceShapeBatchCounts[group] ?: 0
+    }
+
+    /** Splits the queue into batches the way [DrawableSurfaceShape.draw] does. */
+    private fun countSurfaceShapeBatches() {
+        val queue = drawableQueue ?: return
+        var first: DrawableSurfaceShape? = null // of the current batch
+        for (idx in 0 until queue.count) {
+            val shape = queue.getDrawable(idx) as? DrawableSurfaceShape
+            if (shape != null && first != null && shape.isDynamic == first.isDynamic) continue
+            first = shape?.takeIf { it.drawState.program != null } // a shape without a program starts no batch
+            if (first != null && !first.isDynamic) {
+                surfaceShapeBatchCounts[first.batchGroup] = (surfaceShapeBatchCounts[first.batchGroup] ?: 0) + 1
+            }
+        }
+    }
+
     fun reset() {
         surfaceShapeBatches.clear()
+        surfaceShapeBatchCounts.clear()
+        surfaceShapeUpdates = 0
         eyePoint.set(0.0, 0.0, 0.0)
         lightDirection.set(0.0, 0.0, 1.0)
         upDirection.set(0.0, 0.0, 1.0)
@@ -764,6 +815,7 @@ open class DrawContext(val gl: Kgl) {
 
     fun rewindDrawables() {
         surfaceShapeBatches.clear()
+        surfaceShapeBatchCounts.clear()
         drawableQueue?.rewindDrawables()
     }
 
