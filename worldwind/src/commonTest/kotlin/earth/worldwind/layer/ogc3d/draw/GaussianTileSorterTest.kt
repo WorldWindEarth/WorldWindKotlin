@@ -49,6 +49,19 @@ class GaussianTileSorterTest {
     }
 
     @Test
+    fun tooManyTilesToCompareInPairsAreOrderedByDistance() {
+        val eye = Vec3(0.0, -10.0, 0.0)
+        val farTiles = List(GaussianTileSorter.MAX_PAIRED_TILES - 1) {
+            Tile(0.0, 10.0, 1000.0 + it * 10, 1010.0 + it * 10).box
+        }
+        val atTheLimit = order(eye, listOf(wall, shedBehindTheWall) + farTiles.drop(1))
+        val overTheLimit = order(eye, listOf(wall, shedBehindTheWall) + farTiles)
+
+        assertEquals(listOf(1, 0), atTheLimit.takeLast(2))
+        assertEquals(listOf(0, 1), overTheLimit.takeLast(2))
+    }
+
+    @Test
     fun tilesWithoutBoxesAreOrderedByDistance() {
         assertEquals(listOf(0, 1), order(Vec3(0.0, -10.0, 0.0), listOf(wall, shedBehindTheWall), hasBox = false))
     }

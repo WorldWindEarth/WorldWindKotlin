@@ -15,6 +15,9 @@ import kotlin.math.sqrt
  * tiles are drawn in an order that respects all these pairs, and by distance where a pair sets none: boxes that
  * overlap (a tile and its finer descendants), tiles without a box, or a cycle of tiles each in front of the next.
  *
+ * Every pair is compared, so the cost grows with the square of the number of tiles. A frame with more than
+ * [MAX_PAIRED_TILES] of them keeps the distance order, for its sorting to stay a small part of the frame.
+ *
  * Not thread-safe: each layer has its own, used on the render thread.
  */
 internal class GaussianTileSorter {
@@ -37,7 +40,7 @@ internal class GaussianTileSorter {
     fun sort(tiles: MutableList<DrawableTileGaussian>, eye: Vec3) {
         tiles.sortWith(byDistance)
         val count = tiles.size
-        if (count < 2) return
+        if (count < 2 || count > MAX_PAIRED_TILES) return
         if (hasBox.size < count) {
             val capacity = count + count / 2
             boxes = DoubleArray(capacity * BOX_SIZE)
@@ -208,14 +211,17 @@ internal class GaussianTileSorter {
         return sum
     }
 
-    private companion object {
-        const val BOX_SIZE = 15
-        const val SPANS_SIZE = 6
-        const val MIN_ALIGNED_COS = 0.999999
+    companion object {
+        /** The most tiles ordered by their boxes: about ten times the pairs of the 60 tiles that took 1.1 ms of a
+         *  phone's render thread. */
+        const val MAX_PAIRED_TILES = 200
+        private const val BOX_SIZE = 15
+        private const val SPANS_SIZE = 6
+        private const val MIN_ALIGNED_COS = 0.999999
         /** How deep two boxes may reach into each other and still be parted, as a share of the shallower half-length:
          *  neighbours' boxes fit their splats, not each other. */
-        const val MAX_OVERLAP = 0.1
+        private const val MAX_OVERLAP = 0.1
         /** The overlap, as such a share, up to which boxes only touch. */
-        const val TOUCHING = 1e-6
+        private const val TOUCHING = 1e-6
     }
 }
