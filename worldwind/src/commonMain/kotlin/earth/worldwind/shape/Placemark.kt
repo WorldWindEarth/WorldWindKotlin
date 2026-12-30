@@ -430,6 +430,7 @@ open class Placemark @JvmOverloads constructor(
         drawable.radiusY = (width / h).toFloat()
         drawable.texture = texture
         drawable.enableDepthTest = activeAttributes.isDepthTest && !isOnTop
+        drawable.isAboveClouds = isAboveClouds
         rc.offerShapeDrawable(drawable, orderSq)
     }
 

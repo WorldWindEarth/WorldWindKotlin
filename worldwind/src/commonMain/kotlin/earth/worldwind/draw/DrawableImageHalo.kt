@@ -22,6 +22,8 @@ open class DrawableImageHalo protected constructor(): Drawable {
     var radiusX = 0f
     var radiusY = 0f
     var enableDepthTest = true
+    /** Whether the clouds leave this halo visible over them (see [CloudStencil.MARK]). */
+    var isAboveClouds = false
     var program: ImageHaloShaderProgram? = null
     var texture: Texture? = null
     private var pool: Pool<DrawableImageHalo>? = null
@@ -38,7 +40,11 @@ open class DrawableImageHalo protected constructor(): Drawable {
         }
     }
 
+    /** The halo writes no depth, so under the clouds it leaves the mark of what it is drawn over alone. */
+    override val cloudStencil get() = if (isAboveClouds) CloudStencil.MARK else CloudStencil.KEEP
+
     override fun recycle() {
+        isAboveClouds = false
         program = null
         texture = null
         pool?.release(this)

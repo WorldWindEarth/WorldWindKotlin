@@ -24,6 +24,7 @@ import java.awt.image.BufferedImage
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotSame
 import kotlin.test.assertTrue
@@ -83,6 +84,17 @@ class PlacemarkHaloTest {
 
         assertEquals(10, halo.texture?.width)
         assertEquals(0.5f, halo.radiusX)
+    }
+
+    @Test
+    fun theHaloStaysAboveTheCloudsOnlyWithItsPlacemark() {
+        val placemark = addPlacemark(PlacemarkAttributes.createWithImage(image(40, 20)).apply { haloWidth = 4f })
+
+        assertTrue(drawn().filterIsInstance<DrawableImageHalo>().single().isAboveClouds)
+
+        placemark.isAboveClouds = false
+
+        assertFalse(drawn().filterIsInstance<DrawableImageHalo>().single().isAboveClouds)
     }
 
     @Test
