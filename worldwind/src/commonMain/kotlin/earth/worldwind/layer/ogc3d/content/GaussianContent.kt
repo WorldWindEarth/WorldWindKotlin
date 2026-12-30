@@ -112,7 +112,7 @@ class GaussianContent internal constructor(
     /** Flipped to true on the first successful [syncGaussianContentGpu] call. */
     @Volatile var firstSyncDone: Boolean = false
 
-    /** Incremented every time [resortByCamera] uploads new indices so the upload-queue
+    /** Version of the latest sort, higher than that of any earlier sort so the upload-queue
      *  version-skip lets the write through. */
     @Volatile internal var sortVersion: Int = 1
 
@@ -417,24 +417,30 @@ internal fun GaussianContent.resortByCamera(
 ) {
     val key = sortIndicesKey ?: return
 
+    val buffer = rc.renderResourceCache[key] as? BufferObject ?: return
+
     // Drain a completed background sort first: enqueue its GPU upload on the render thread.
     // Has to land here (not in the bg coroutine) because offerGLBufferUpload mutates
-    // renderResourceCache + uploadQueue, neither thread-safe. Stays sortJobInFlight until
-    // the upload's `onUploaded` callback fires.
+    // renderResourceCache + uploadQueue, neither thread-safe. Offered again every frame until
+    // the buffer has it, as a frame can be dropped before it is drawn, and its uploads with it.
     if (sortPending) {
         val indices = sortIndexArray
-        sortPending = false
-        if (indices == null) {
-            sortJobInFlight = false
+        if (indices != null && buffer.version < sortVersion) {
+            rc.offerGLBufferUpload(key, sortVersion) { NumericArray.Ints(indices) }
+            rc.requestRedraw() // To see it uploaded, and sort again if the view has turned since
             return
         }
-        rc.offerGLBufferUpload(key, sortVersion, onUploaded = { sortJobInFlight = false }) {
-            NumericArray.Ints(indices)
-        }
-        return
+        sortPending = false
+        sortJobInFlight = false
     }
 
     if (sortJobInFlight) return
+
+    // The initial order is uploaded from the array the sort writes to, so it has to be on the GPU first.
+    if (buffer.version < 1) {
+        rc.requestRedraw()
+        return
+    }
 
     // View-direction threshold: forward rotated < ~0.2° (~12 arcmin) since the last sort
     // → order unchanged. Tight enough that worst-case staleness stays well below the
@@ -458,7 +464,7 @@ internal fun GaussianContent.resortByCamera(
     lastSortForwardX = fx
     lastSortForwardY = fy
     lastSortForwardZ = fz
-    sortVersion++
+    sortVersion = ++lastSortVersion
 
     // Fold the per-axis quant scale into the forward direction once, outside the hot loop.
     // The quant offset and `-C · F` only shift the key by a constant; ordering is unchanged.
@@ -475,6 +481,10 @@ internal fun GaussianContent.resortByCamera(
         WorldWind.requestRedraw()
     }
 }
+
+/** The version of the latest sort of any tile; render thread only. Shared by all contents, as the index buffer of an
+ *  unloaded tile stays in the cache with its version, and the content loaded again must be able to replace its order. */
+private var lastSortVersion = 1
 
 /** Detached scope for off-thread Gaussian view-Z sorts. Each job is short-lived (a few ms
  *  for ~100k splats), CPU-bound, and idempotent — no lifecycle coupling to layer / content
