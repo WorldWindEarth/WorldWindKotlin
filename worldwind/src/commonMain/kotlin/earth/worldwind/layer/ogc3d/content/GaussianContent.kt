@@ -112,7 +112,7 @@ class GaussianContent internal constructor(
     /** Flipped to true on the first successful [syncGaussianContentGpu] call. */
     @Volatile var firstSyncDone: Boolean = false
 
-    /** Version of the latest sort, higher than that of any earlier sort so the upload-queue
+    /** Version of the latest sort, higher than that of the order in the index buffer so the upload-queue
      *  version-skip lets the write through. */
     @Volatile internal var sortVersion: Int = 1
 
@@ -464,7 +464,9 @@ internal fun GaussianContent.resortByCamera(
     lastSortForwardX = fx
     lastSortForwardY = fy
     lastSortForwardZ = fz
-    sortVersion = ++lastSortVersion
+    // Above the buffer's version too: the index buffer of an unloaded tile stays in the cache with its version, and
+    // the content loaded again must be able to replace its order.
+    sortVersion = max(sortVersion, buffer.version) + 1
 
     // Fold the per-axis quant scale into the forward direction once, outside the hot loop.
     // The quant offset and `-C · F` only shift the key by a constant; ordering is unchanged.
@@ -481,10 +483,6 @@ internal fun GaussianContent.resortByCamera(
         WorldWind.requestRedraw()
     }
 }
-
-/** The version of the latest sort of any tile; render thread only. Shared by all contents, as the index buffer of an
- *  unloaded tile stays in the cache with its version, and the content loaded again must be able to replace its order. */
-private var lastSortVersion = 1
 
 /** Detached scope for off-thread Gaussian view-Z sorts. Each job is short-lived (a few ms
  *  for ~100k splats), CPU-bound, and idempotent — no lifecycle coupling to layer / content
