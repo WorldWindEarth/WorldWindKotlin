@@ -154,6 +154,7 @@ open class DrawableSurfaceShape protected constructor(): Drawable {
      * [DrawContext.maxSurfaceShapeUpdates] less those that cannot wait, and marks the others to keep their texture.
      */
     private fun deferTileUpdates(dc: DrawContext) {
+        if (dc.maxSurfaceShapeUpdates == Int.MAX_VALUE) return // no tile waits, so there is nothing to choose
         var mustUpdate = 0
         val batchCount = dc.surfaceShapeBatchCount(batchGroup)
         changedTiles.clear()
@@ -166,9 +167,12 @@ open class DrawableSurfaceShape protected constructor(): Drawable {
             if (cached.contentHash != contentHash()) {
                 if (!areBuffersLoaded()) continue
                 // When batches come or go, the others' numbers shift and the texture may be another batch's. A texture
-                // with a hole where a shape is now would show what is under the shapes.
-                if (cached.batchCount == batchCount && isCovered(terrain.sector, cached)) changedTiles.add(cached)
-                else mustUpdate++
+                // with a hole where a shape is now would show what is under the shapes. One the last frame did not
+                // draw comes back into view, and would show shapes that may have gone long ago.
+                val wasDrawnLastFrame = cached.lastFrame >= dc.surfaceShapeFrame - 1
+                if (wasDrawnLastFrame && cached.batchCount == batchCount && isCovered(terrain.sector, cached)) {
+                    changedTiles.add(cached)
+                } else mustUpdate++
             } else {
                 cached.framesDeferred = 0
                 cached.batchCount = batchCount
@@ -297,9 +301,13 @@ open class DrawableSurfaceShape protected constructor(): Drawable {
         if (useCache) {
             contentHash = contentHash()
             dc.surfaceShapeTiles[tileKey]?.let { cached ->
-                if (cached.contentHash == contentHash) return cached.texture // up to date for this tile
-                if (!allBuffersLoaded) return cached.texture                 // reassembling → keep last good
-                if (cached.isDeferred) return cached.texture                 // updated in a later frame
+                val isKept = cached.contentHash == contentHash // up to date for this tile
+                    || !allBuffersLoaded // reassembling → keep last good
+                    || cached.isDeferred && dc.maxSurfaceShapeUpdates != Int.MAX_VALUE // updated in a later frame
+                if (isKept) {
+                    cached.lastFrame = dc.surfaceShapeFrame
+                    return cached.texture
+                }
             }
         }
         // Only a complete render (all buffers uploaded) yields a storable texture; pick / dynamic / partial
@@ -426,6 +434,7 @@ open class DrawableSurfaceShape protected constructor(): Drawable {
             if (cacheable) {
                 val tile = SurfaceTileTexture(texture, contentHash)
                 tile.batchCount = dc.surfaceShapeBatchCount(batchGroup)
+                tile.lastFrame = dc.surfaceShapeFrame
                 recordCoverage(tile)
                 dc.surfaceShapeTiles.put(tileKey, tile, texture.byteCount)
                 dc.surfaceShapeUpdates++

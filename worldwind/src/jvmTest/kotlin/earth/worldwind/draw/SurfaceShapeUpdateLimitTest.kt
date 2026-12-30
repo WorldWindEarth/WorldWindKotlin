@@ -34,6 +34,8 @@ class SurfaceShapeUpdateLimitTest {
             every { vertexOrigin } returns Vec3()
         }
     }
+    /** The indices of the tiles in view. */
+    private var visible = tiles.indices.toList()
     private val listener = mockk<WorldWind.EventListener>(relaxed = true)
 
     @BeforeTest
@@ -69,7 +71,7 @@ class SurfaceShapeUpdateLimitTest {
         val before = batches.indices.map { textures(it) }
         dc.reset()
         dc.drawableTerrain = DrawableQueue().apply {
-            terrain.forEachIndexed { i, tile -> offerDrawable(tile, DrawableGroup.SURFACE, i.toDouble()) }
+            for (i in visible) offerDrawable(terrain[i], DrawableGroup.SURFACE, i.toDouble())
         }
         dc.drawableQueue = DrawableQueue().apply {
             for (shapes in batches) {
@@ -107,6 +109,25 @@ class SurfaceShapeUpdateLimitTest {
         assertEquals(listOf(4), frame(wholeTiles(2)))
         assertEquals(emptyList(), frame(wholeTiles(2)))
         verify(exactly = 2) { listener.requestRedraw() } // nothing is left to wait for
+    }
+
+    @Test
+    fun aTileThatComesBackIntoViewDoesNotShowItsOldShapes() {
+        frame(wholeTiles(1))
+        visible = listOf(0, 1, 2)
+        assertEquals(listOf(0, 1), frame(wholeTiles(2)))
+
+        visible = tiles.indices.toList()
+        assertEquals(listOf(2, 3, 4), frame(wholeTiles(2)), "the two that were out of view, and the one waiting")
+    }
+
+    @Test
+    fun aPickFrameDoesNotMakeTheTilesOfTheLastFrameOld() {
+        frame(wholeTiles(1))
+        dc.isPickMode = true
+        dc.reset() // as at the end of a pick frame
+
+        assertEquals(listOf(0, 1), frame(wholeTiles(2)))
     }
 
     @Test

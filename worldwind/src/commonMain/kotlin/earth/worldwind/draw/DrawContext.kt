@@ -33,6 +33,8 @@ class SurfaceTileTexture(val texture: Texture, val contentHash: Int) {
     internal var framesDeferred = 0
     /** Whether this frame keeps the texture although the tile's shapes have changed. */
     internal var isDeferred = false
+    /** The [DrawContext.surfaceShapeFrame] that last drew this texture. */
+    internal var lastFrame = 0L
     /** Batches of its group in the frame when the texture last matched its shapes: with another number of them, the
      *  texture may be of the batch that had this one's place before. */
     internal var batchCount = 0
@@ -639,14 +641,16 @@ open class DrawContext(val gl: Kgl) {
     /**
      * The most terrain tiles a frame composites static surface shapes for again because the shapes on them changed, as
      * those of vector tiles do on many tiles at once in a zoom. The other changed tiles keep their last texture until
-     * their turn, those waiting longest first. Tiles with no texture yet, with a shape where the last texture shows
-     * none, or whose layer now has another number of batches, are always composited, and count towards the limit. At
-     * least one waiting tile is updated per batch.
+     * their turn, those waiting longest first. Tiles with no texture yet, with a texture the last frame did not draw,
+     * with a shape where the last texture shows none, or whose layer now has another number of batches, are always
+     * composited, and count towards the limit. At least one waiting tile is updated per batch.
      * Shapes with [DrawableSurfaceShape.isDynamic] never wait. [Int.MAX_VALUE] updates every changed tile at once.
      */
     var maxSurfaceShapeUpdates = DEFAULT_MAX_SURFACE_SHAPE_UPDATES
     /** Terrain tiles composited in this frame through [surfaceShapeTiles]. */
     internal var surfaceShapeUpdates = 0
+    /** Counts the frames that draw to the screen, for a tile's texture to tell whether the last one drew it. */
+    internal var surfaceShapeFrame = 0L
 
     /**
      * The place in [surfaceShapeTiles] of the next batch of static surface shapes of [group]: its
@@ -684,6 +688,7 @@ open class DrawContext(val gl: Kgl) {
         surfaceShapeBatches.clear()
         surfaceShapeBatchCounts.clear()
         surfaceShapeUpdates = 0
+        if (!isPickMode) surfaceShapeFrame++ // a pick frame draws no tile textures
         eyePoint.set(0.0, 0.0, 0.0)
         lightDirection.set(0.0, 0.0, 1.0)
         upDirection.set(0.0, 0.0, 1.0)
