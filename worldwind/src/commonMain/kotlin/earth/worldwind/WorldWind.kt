@@ -162,6 +162,15 @@ open class WorldWind @JvmOverloads constructor(
      */
     var uploadLimits = GpuUploadLimits()
     /**
+     * The most terrain tiles a frame composites static surface shapes for again because the shapes on them changed; the
+     * others keep their last texture for a few frames. It spreads the work of a vector tile layer that changes on many
+     * tiles at once, as in a zoom, and makes other static surface shapes that change over more tiles update tile by
+     * tile. [Int.MAX_VALUE], the default, sets no limit. See [DrawContext.maxSurfaceShapeUpdates].
+     */
+    var maxSurfaceShapeUpdates
+        get() = dc.maxSurfaceShapeUpdates
+        set(value) { dc.maxSurfaceShapeUpdates = value }
+    /**
      * Context related to frame rendering phase
      */
     protected val rc = RenderContext()

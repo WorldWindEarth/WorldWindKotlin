@@ -24,6 +24,7 @@ import earth.worldwind.util.Logger.logMessage
 import earth.worldwind.util.LruMemoryCache
 import earth.worldwind.util.NumericArray
 import earth.worldwind.util.kgl.*
+import kotlin.concurrent.Volatile
 import kotlin.time.TimeSource
 
 /** A composited surface-shape RTT texture plus the shape-set content hash it was rendered for, so a
@@ -60,8 +61,6 @@ open class DrawContext(val gl: Kgl) {
          *  1024² RGBA+mip). Bounds GPU memory regardless of how many terrain tiles are panned through;
          *  sized to hold a typical visible terrain-tile set plus a pan margin. */
         const val SURFACE_SHAPE_CACHE_BYTES = 192L * 1024L * 1024L
-        /** Default of [maxSurfaceShapeUpdates]. */
-        const val DEFAULT_MAX_SURFACE_SHAPE_UPDATES = 2
         /**
          * Sample count for the multisample framebuffer. 4× MSAA is broadly supported across
          * desktop GL 3+ and OpenGL ES 3.0+ (Android API 18+). Effective sample count is
@@ -644,9 +643,14 @@ open class DrawContext(val gl: Kgl) {
      * their turn, those waiting longest first. Tiles with no texture yet, with a texture the last frame did not draw,
      * with a shape where the last texture shows none, or whose layer now has another number of batches, are always
      * composited, and count towards the limit. At least one waiting tile is updated per batch.
-     * Shapes with [DrawableSurfaceShape.isDynamic] never wait. [Int.MAX_VALUE] updates every changed tile at once.
+     * Shapes with [DrawableSurfaceShape.isDynamic] never wait.
+     *
+     * [Int.MAX_VALUE], the default, updates every changed tile at once. A limit makes every static surface shape of the
+     * application that changes over more tiles than it update tile by tile, so it is for the application to set (see
+     * [earth.worldwind.WorldWind.maxSurfaceShapeUpdates]); 2 suits a vector tile layer.
      */
-    var maxSurfaceShapeUpdates = DEFAULT_MAX_SURFACE_SHAPE_UPDATES
+    @Volatile
+    var maxSurfaceShapeUpdates = Int.MAX_VALUE
     /** Terrain tiles composited in this frame through [surfaceShapeTiles]. */
     internal var surfaceShapeUpdates = 0
     /** Counts the frames that draw to the screen, for a tile's texture to tell whether the last one drew it. */

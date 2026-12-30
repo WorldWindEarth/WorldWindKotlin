@@ -25,7 +25,7 @@ class SurfaceShapeUpdateLimitTest {
         every { checkFramebufferStatus(any()) } returns GL_FRAMEBUFFER_COMPLETE
     }
     private val program = mockk<TriangleShaderProgram>(relaxed = true) { every { useProgram(any()) } returns true }
-    private val dc = DrawContext(gl)
+    private val dc = DrawContext(gl).apply { maxSurfaceShapeUpdates = 2 }
     private val tiles = List(5) { Sector.fromDegrees(0.0, it * 10.0, 1.0, 1.0) }
     private val terrain = tiles.map { tile ->
         mockk<DrawableTerrain>(relaxed = true) {
@@ -230,6 +230,11 @@ class SurfaceShapeUpdateLimitTest {
         assertEquals(tiles.map { null }, textures())
         assertEquals(0, dc.surfaceShapeUpdates)
         verify(exactly = 0) { listener.requestRedraw() }
+    }
+
+    @Test
+    fun noLimitIsSetByDefault() {
+        assertEquals(Int.MAX_VALUE, DrawContext(gl).maxSurfaceShapeUpdates)
     }
 
     @Test
