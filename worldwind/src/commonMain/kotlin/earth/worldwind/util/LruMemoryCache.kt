@@ -9,6 +9,8 @@ import kotlin.jvm.JvmOverloads
  * recently used entry, the tail is the least recently used; eviction walks tail→head until the
  * cache drops below [lowWater] and has room for the requested allocation. [trimToAge] uses the
  * same tail walk and stops at the first entry whose [Entry.lastUsed] crosses the threshold.
+ * Eviction also stops at the first entry that is in use (see [inUseAge]); the cache then runs over
+ * [capacity] until those entries age out.
  */
 open class LruMemoryCache<K, V> @JvmOverloads constructor(
     val capacity: Long, protected val lowWater: Long = (capacity * 0.75).toLong()
@@ -19,6 +21,11 @@ open class LruMemoryCache<K, V> @JvmOverloads constructor(
     protected val entries = mutableMapOf<K, Entry<K, V>>()
     protected open var age = 0L
         get() = ++field // Auto increment cache age on each access to its entries
+    /**
+     * Entries last used at or after this age are in use: [makeSpace] never evicts them, even over
+     * [capacity]. No entry is in use by default.
+     */
+    protected open val inUseAge get() = Long.MAX_VALUE
     // Intrusive LRU list: head is most-recently-used, tail is least-recently-used.
     private var head: Entry<K, V>? = null
     private var tail: Entry<K, V>? = null
@@ -108,7 +115,9 @@ open class LruMemoryCache<K, V> @JvmOverloads constructor(
 
     protected open fun makeSpace(spaceRequired: Int) {
         var entry = tail
-        while (entry != null && (usedCapacity > lowWater || capacity - usedCapacity < spaceRequired)) {
+        val inUseAge = inUseAge
+        while (entry != null && entry.lastUsed < inUseAge
+            && (usedCapacity > lowWater || capacity - usedCapacity < spaceRequired)) {
             val prev = entry.prev
             entries.remove(entry.key)
             usedCapacity -= entry.size

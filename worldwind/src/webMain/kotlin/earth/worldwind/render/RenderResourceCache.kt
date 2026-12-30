@@ -56,6 +56,8 @@ actual open class RenderResourceCache(
     }
 
     override var age = 0L // Manually incrementable cache age
+    // Resources drawn in this frame or the one before are in use; evicting them makes the frame flicker.
+    override val inUseAge get() = age - 1
     var remoteRetrievalQueueSize = 8
     var localRetrievalQueueSize = 16
     /**

@@ -54,6 +54,8 @@ actual open class RenderResourceCache(
     }
 
     override var age = 0L
+    // Resources drawn in this frame or the one before are in use; evicting them makes the frame flicker.
+    override val inUseAge get() = age - 1
     actual val mainScope: CoroutineScope = MainScope()
     actual val absentResourceList = AbsentResourceList<Int>(3, 60.seconds)
 

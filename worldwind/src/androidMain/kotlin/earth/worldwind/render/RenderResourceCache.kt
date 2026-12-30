@@ -57,6 +57,8 @@ actual open class RenderResourceCache @JvmOverloads constructor(
     var remoteRetrievalQueueSize = 8
     var localRetrievalQueueSize = 16
     override var age = 0L // Manually incrementable cache age
+    // Resources drawn in this frame or the one before are in use; evicting them makes the frame flicker.
+    override val inUseAge get() = age - contextList.size.coerceAtLeast(1)
     val imageDecoder = ImageDecoder(context)
     protected val evictionQueue = ConcurrentLinkedQueue<RenderResource>()
     protected val lanes = RetrievalLanes<ImageSource>()
