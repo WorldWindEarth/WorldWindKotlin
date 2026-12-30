@@ -221,4 +221,14 @@ class CloudStencilTest {
         texture.recycle()
         assertFalse(texture.isAboveClouds)
     }
+
+    @Test
+    fun imageHalosMarkOnlyWhenAboveTheClouds() {
+        val halo = DrawableImageHalo.obtain(earth.worldwind.util.BasicPool())
+        assertEquals(CloudStencil.KEEP, halo.cloudStencil)
+        halo.isAboveClouds = true
+        assertEquals(CloudStencil.MARK, halo.cloudStencil)
+        halo.recycle()
+        assertFalse(halo.isAboveClouds)
+    }
 }

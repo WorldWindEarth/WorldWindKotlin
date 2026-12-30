@@ -51,6 +51,12 @@ abstract class AbstractMilStd2525TacticalGraphic(
      * Sets the eye distance above which to reduce the size of placemarks in this tactical graphics, in meters.
      */
     var eyeDistanceScalingThreshold = DEFAULT_EYE_DISTANCE_SCALING_THRESHOLD
+    /**
+     * Indicates whether the labels and images of this tactical graphics stay visible over the clouds of a cloud layer.
+     * When false, a cloud in front of them covers them. Its lines and areas lie on the terrain, under the clouds either
+     * way.
+     */
+    var isAboveClouds = true
     private var minScale = Double.MIN_VALUE
     private var maxScale = Double.MAX_VALUE
     private val lodBuffer = mutableMapOf<Int, List<Renderable>>()
@@ -122,7 +128,13 @@ abstract class AbstractMilStd2525TacticalGraphic(
             for (renderable in shapes) {
                 if (renderable is Highlightable) renderable.isHighlighted = isHighlighted
                 if (isHighlighted) applyHalo(renderable)
-                if (renderable is Placemark) renderable.eyeDistanceScalingThreshold = eyeDistanceScalingThreshold
+                when (renderable) {
+                    is Placemark -> {
+                        renderable.eyeDistanceScalingThreshold = eyeDistanceScalingThreshold
+                        renderable.isAboveClouds = isAboveClouds
+                    }
+                    is Label -> renderable.isAboveClouds = isAboveClouds
+                }
                 if (renderable is AbstractShape && !rc.isPickMode && drawsHalo(renderable)) {
                     renderable.drawPass = DrawPass.HALO
                     renderable.render(rc)
