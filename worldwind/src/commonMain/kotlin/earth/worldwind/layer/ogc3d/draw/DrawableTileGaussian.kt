@@ -70,8 +70,11 @@ open class DrawableTileGaussian protected constructor() : Drawable, ShadowCaster
      *  on pick frames in `enqueueGaussianDrawable` alongside the matching `offerPickedObject`. */
     val pickColor = Color()
 
-    /** Camera distance² used by [DrawableGaussianPass] for its internal back-to-front sort. */
+    /** Camera distance² to the tile's centre, by which [GaussianTileSorter] orders tiles their boxes don't. */
     internal var sortKey = 0.0
+
+    /** The tile's oriented box in world space, by which [GaussianTileSorter] orders the tiles; null if it has none. */
+    internal var worldBox: DoubleArray? = null
 
     private val worldBoundingCenter = Vec3()
     private var worldBoundingRadius = 0.0
@@ -113,6 +116,7 @@ open class DrawableTileGaussian protected constructor() : Drawable, ShadowCaster
 
     override fun recycle() {
         content = null
+        worldBox = null
         centers = null
         attribs = null
         sortIndices = null
