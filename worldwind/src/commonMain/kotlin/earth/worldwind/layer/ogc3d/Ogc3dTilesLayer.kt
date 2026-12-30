@@ -43,6 +43,7 @@ import earth.worldwind.layer.ogc3d.draw.DrawableGaussianPass
 import earth.worldwind.layer.ogc3d.draw.DrawableTileGaussian
 import earth.worldwind.layer.ogc3d.draw.DrawableTileMesh
 import earth.worldwind.layer.ogc3d.draw.DrawableTilePoints
+import earth.worldwind.layer.ogc3d.draw.GaussianTileSorter
 import earth.worldwind.layer.ogc3d.program.GaussianCompositeProgram
 import earth.worldwind.layer.ogc3d.program.Ogc3dTilesGaussianProgram
 import earth.worldwind.layer.ogc3d.program.Ogc3dTilesPointsProgram
@@ -196,8 +197,9 @@ open class Ogc3dTilesLayer(
      *  restores direct full-resolution drawing. See [DrawableGaussianPass]. */
     var gaussianRenderScale: Float = 0.5f
 
-    /** Per-frame collector for the reduced-resolution splat pass; render thread only. */
-    private var gaussianPass: DrawableGaussianPass? = null
+    /** Per-frame collector of the splat tiles to draw; render thread only. */
+    private val gaussianDrawables = ArrayList<DrawableTileGaussian>()
+    private val gaussianTileSorter = GaussianTileSorter()
 
     /** Gaussian-splat decoder. Defaults to [GltfGaussianLoader] (glb-wrapped SPZ via
      *  `KHR_gaussian_splatting`, plus raw `.spz`). Set to `null` to disable splat decoding
@@ -439,8 +441,9 @@ open class Ogc3dTilesLayer(
 
         lastSelectedTiles.clear()
         lastSelectedTiles.addAll(result.selectedTiles)
+        gaussianDrawables.clear() // In case the last frame failed midway
         for (tile in result.selectedTiles) enqueueDrawable(rc, tile)
-        offerGaussianPass(rc)
+        offerGaussianDrawables(rc)
 
         // Stamp touched tiles for the cold-subtree sweep.
         val now = frameCounter
@@ -1287,31 +1290,40 @@ open class Ogc3dTilesLayer(
             registerTilePick(rc, tile, drawable.pickColor)
         }
 
-        // Back-to-front sort: depthMask is off, so cross-tile pixel order must follow distance.
-        val depthSq = sphere.center.distanceToSquared(rc.cameraPoint)
-        if (rc.isPickMode || gaussianRenderScale >= 1f) {
-            // Direct full-resolution path. Pick stays direct: it needs full-res depth writes
-            // + pick colors in the pick framebuffer, not an offscreen color composite.
-            rc.offerShapeDrawable(drawable, depthSq)
+        drawable.sortKey = sphere.center.distanceToSquared(rc.cameraPoint)
+        if (rc.isPickMode) {
+            // Pick draws directly: it needs full-res depth writes + pick colors in the pick framebuffer, not an
+            // offscreen color composite. The depth test resolves the order of its tiles.
+            rc.offerShapeDrawable(drawable, drawable.sortKey)
         } else {
-            // Reduced-resolution path: collect into one offscreen pass drawable per frame,
-            // offered after the enqueue loop with the nearest child's depth.
-            val pass = gaussianPass ?: DrawableGaussianPass.obtain(rc.getDrawablePool(DrawableGaussianPass.KEY)).also {
-                it.depthProgram = rc.getShaderProgram { SceneDepthProgram() }
-                it.compositeProgram = GaussianCompositeProgram.get(rc)
-                it.renderScale = gaussianRenderScale
-                it.owner = this
-                gaussianPass = it
-            }
-            pass.addChild(drawable, depthSq)
+            drawable.worldBox = tile.worldBoundingObb()
+            gaussianDrawables.add(drawable)
         }
     }
 
-    /** Offers the frame's collected splat pass, if any, and resets the per-frame collector. */
-    private fun offerGaussianPass(rc: RenderContext) {
-        val pass = gaussianPass ?: return
-        gaussianPass = null
-        rc.offerShapeDrawable(pass, pass.nearestChildDepthSq)
+    /** Offers the frame's splat tiles back to front: depthMask is off, so a tile drawn later covers those before it. */
+    private fun offerGaussianDrawables(rc: RenderContext) {
+        if (gaussianDrawables.isEmpty()) return
+        gaussianTileSorter.sort(gaussianDrawables, rc.cameraPoint)
+        if (gaussianRenderScale >= 1f) {
+            // Direct full-resolution path. The queue orders by depth, then by the order of the offers, so a tile must
+            // not be offered as farther than the one before it.
+            var depthSq = Double.MAX_VALUE
+            for (drawable in gaussianDrawables) {
+                depthSq = min(depthSq, drawable.sortKey)
+                rc.offerShapeDrawable(drawable, depthSq)
+            }
+        } else {
+            // Reduced-resolution path: one offscreen pass drawable per frame, with the nearest child's depth.
+            val pass = DrawableGaussianPass.obtain(rc.getDrawablePool(DrawableGaussianPass.KEY))
+            pass.depthProgram = rc.getShaderProgram { SceneDepthProgram() }
+            pass.compositeProgram = GaussianCompositeProgram.get(rc)
+            pass.renderScale = gaussianRenderScale
+            pass.owner = this
+            for (drawable in gaussianDrawables) pass.addChild(drawable, drawable.sortKey)
+            rc.offerShapeDrawable(pass, pass.nearestChildDepthSq)
+        }
+        gaussianDrawables.clear()
     }
 
     /** Stop fetch coroutines + close the HTTP client. */

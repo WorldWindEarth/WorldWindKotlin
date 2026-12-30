@@ -69,7 +69,8 @@ open class DrawableGaussianPass protected constructor() : Drawable, ShadowCaster
         }
     }
 
-    /** Collects a splat tile; children are recycled by this pass, not the drawable queue. */
+    /** Collects a splat tile; children are recycled by this pass, not the drawable queue. They are drawn in the order
+     *  they are added, which must be back to front (see [GaussianTileSorter]). */
     fun addChild(child: DrawableTileGaussian, depthSq: Double) {
         child.sortKey = depthSq
         if (depthSq < nearestChildDepthSq) nearestChildDepthSq = depthSq
@@ -92,9 +93,6 @@ open class DrawableGaussianPass protected constructor() : Drawable, ShadowCaster
 
     override fun draw(dc: DrawContext) {
         if (children.isEmpty()) return
-        // Cross-tile blending: back-to-front, matching the direct path's queue order.
-        children.sortByDescending { it.sortKey }
-
         val viewWidth = dc.viewport.width
         val viewHeight = dc.viewport.height
         val passWidth = max(1, (viewWidth * renderScale).roundToInt())
