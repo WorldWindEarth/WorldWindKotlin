@@ -13,6 +13,7 @@ import org.w3c.dom.CanvasRenderingContext2D
 import org.w3c.dom.HTMLCanvasElement
 import kotlin.js.collections.JsMap
 import kotlin.js.collections.toList
+import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 internal actual fun createMilStd2525Renderer(): MilStd2525Renderer = JsMilStd2525Renderer
@@ -185,8 +186,10 @@ internal object JsMilStd2525Renderer : MilStd2525Renderer {
 
 private val loggedCanvasFailures = mutableSetOf<String>()
 
-// Draw once: canvg defaults to a redraw loop and mouse handlers that never stop.
-private val staticRenderOptions: dynamic = js("({ enableRedraw: false, ignoreMouse: true, ignoreAnimation: true })")
+// Draw once: canvg defaults to a redraw loop and mouse handlers that never stop. It also fits the drawing to the
+// canvas, whose size is whole pixels: ignoreDimensions keeps the drawing at its own size and place.
+private val staticRenderOptions: dynamic =
+    js("({ enableRedraw: false, ignoreMouse: true, ignoreAnimation: true, ignoreDimensions: true })")
 
 /**
  * Rasterize a mil-sym [SVGSymbolInfo] to a canvas via canvg. Null when canvg throws or the SVG waits on images or
@@ -195,8 +198,8 @@ private val staticRenderOptions: dynamic = js("({ enableRedraw: false, ignoreMou
 internal fun createMilStdCanvas(info: SVGSymbolInfo, symbolId: String): HTMLCanvasElement? {
     val canvas = document.createElement("canvas") as HTMLCanvasElement
     val imageBounds = info.getImageBounds()
-    canvas.width = imageBounds.getWidth().toInt()
-    canvas.height = imageBounds.getHeight().toInt()
+    canvas.width = ceil(imageBounds.getWidth().toDouble()).toInt()
+    canvas.height = ceil(imageBounds.getHeight().toDouble()).toInt()
     val ctx = canvas.getContext("2d") as CanvasRenderingContext2D
     try {
         val canvg = Canvg.fromString(ctx, info.getSVG())
