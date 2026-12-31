@@ -55,6 +55,7 @@ class MilStd2525PlacemarkHaloTest {
 
         assertEquals(1, haloCount())
         assertEquals(1.0, placemark.attributes.imageScale)
+        assertEquals(1.0, placemark.attributes.labelAttributes.scale)
         assertEquals(3f, placemark.attributes.haloWidth)
         assertEquals(green, placemark.attributes.haloColor)
     }

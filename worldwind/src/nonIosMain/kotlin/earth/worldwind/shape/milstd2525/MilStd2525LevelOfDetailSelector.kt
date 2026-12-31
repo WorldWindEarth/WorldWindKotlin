@@ -82,7 +82,6 @@ open class MilStd2525LevelOfDetailSelector : Placemark.LevelOfDetailSelector {
         placemark.attributes = attributes
 
         attributes.isDrawLeader = levelOfDetail >= MEDIUM_LEVEL_OF_DETAIL
-        attributes.labelAttributes.scale = if (isHighlighted) HIGHLIGHTED_SCALE else NORMAL_SCALE
         applyHalo(attributes, placemark, state)
 
         return true
@@ -161,8 +160,6 @@ open class MilStd2525LevelOfDetailSelector : Placemark.LevelOfDetailSelector {
          * Highlight look of symbols without highlight attributes of their own; only its halo applies.
          */
         val defaultHighlightAttributes = PlacemarkAttributes().apply { haloWidth = 1.5f }
-        protected const val NORMAL_SCALE = 1.0
-        protected const val HIGHLIGHTED_SCALE = 1.3
         protected const val LOW_LEVEL_OF_DETAIL = 0
         protected const val MEDIUM_LEVEL_OF_DETAIL = 1
         protected const val HIGH_LEVEL_OF_DETAIL = 2
