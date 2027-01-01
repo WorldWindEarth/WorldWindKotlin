@@ -3,9 +3,6 @@
 package earth.worldwind
 
 import earth.worldwind.frame.Frame
-import earth.worldwind.geom.Line
-import earth.worldwind.geom.Vec2
-import earth.worldwind.geom.Viewport
 import earth.worldwind.gesture.TouchEvent
 import earth.worldwind.gesture.TouchEvent.Companion.ACTION_CANCEL
 import earth.worldwind.gesture.TouchEvent.Companion.ACTION_DOWN
@@ -88,9 +85,6 @@ import platform.gles3.glGenRenderbuffers
 import platform.gles3.glGetRenderbufferParameteriv
 import platform.gles3.glRenderbufferStorage
 import platform.gles3.glViewport
-import kotlin.math.ceil
-import kotlin.math.floor
-import kotlin.math.roundToInt
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 
 /** Lets pinch+rotation+pan recognizers fire together. K/N NSObject subclasses must be regular classes. */
@@ -350,27 +344,12 @@ class WorldWindow @OverrideInit constructor(frame: CValue<CGRect>) : UIView(fram
         val pickedObjects = PickedObjectList()
         val viewport = engine.viewport
         if (viewport.isEmpty) return CompletableDeferred(pickedObjects)
-        val pickViewport = if (width != 0f && height != 0f) Viewport(
-            floor(x).toInt(), viewport.height - ceil(y + height).toInt(), ceil(width).toInt(), ceil(height).toInt()
-        ) else Viewport(x.roundToInt() - 1, viewport.height - y.roundToInt() - 1, 3, 3)
-        if (!pickViewport.intersect(viewport)) return CompletableDeferred(pickedObjects)
+        val pickArea = PickArea.of(x.toDouble(), y.toDouble(), width.toDouble(), height.toDouble(), viewport)
+            ?: return CompletableDeferred(pickedObjects)
         val pickDeferred = CompletableDeferred<PickedObjectList>()
         Frame.obtain(framePool).let { frame ->
-            frame.pickedObjects = pickedObjects
             frame.pickDeferred = pickDeferred
-            frame.pickViewport = pickViewport
-            if (pickCenter) {
-                val px = pickViewport.x + pickViewport.width / 2.0
-                val py = pickViewport.y + pickViewport.height / 2.0
-                if (viewport.contains(px, py)) {
-                    val pickRay = Line()
-                    if (engine.rayThroughScreenPoint(px, viewport.height - py, pickRay)) {
-                        frame.pickPoint = Vec2(px, py)
-                        frame.pickRay = pickRay
-                    }
-                }
-            }
-            frame.isPickMode = true
+            engine.setupPick(frame, pickedObjects, pickArea, pickCenter)
             renderFrame(frame)
         }
         return pickDeferred

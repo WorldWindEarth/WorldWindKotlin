@@ -14,9 +14,6 @@ import android.view.Choreographer.FrameCallback
 import android.view.MotionEvent
 import android.view.SurfaceHolder
 import earth.worldwind.frame.Frame
-import earth.worldwind.geom.Line
-import earth.worldwind.geom.Vec2
-import earth.worldwind.geom.Viewport
 import earth.worldwind.gesture.SelectDragDetector
 import earth.worldwind.navigator.NavigatorEventSupport
 import earth.worldwind.render.RenderResourceCache
@@ -31,9 +28,6 @@ import kotlinx.coroutines.runBlocking
 import java.util.concurrent.ConcurrentLinkedQueue
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
-import kotlin.math.ceil
-import kotlin.math.floor
-import kotlin.math.roundToInt
 
 /**
  * Provides a WorldWind window that implements a virtual globe inside the Android view hierarchy. By default, World
@@ -151,32 +145,15 @@ open class WorldWindow @JvmOverloads constructor(
         val viewport = engine.viewport
         if (viewport.isEmpty) return CompletableDeferred(pickedObjects)
 
-        // Determine pick viewport
-        val pickViewport = if (width != 0f && height != 0f) Viewport(
-            floor(x).toInt(), viewport.height - ceil(y + height).toInt(), ceil(width).toInt(), ceil(height).toInt()
-        ) else Viewport(x.roundToInt() - 1, viewport.height - y.roundToInt() - 1, 3, 3)
-        if (!pickViewport.intersect(viewport)) return CompletableDeferred(pickedObjects)
+        // Determine the pixels to read
+        val pickArea = PickArea.of(x.toDouble(), y.toDouble(), width.toDouble(), height.toDouble(), viewport)
+            ?: return CompletableDeferred(pickedObjects)
 
         // Obtain a frame from the pool and render the frame, accumulating Drawables to process in the OpenGL thread.
         val pickDeferred = CompletableDeferred<PickedObjectList>()
         Frame.obtain(framePool).let { frame ->
-            frame.pickedObjects = pickedObjects
             frame.pickDeferred = pickDeferred
-            frame.pickViewport = pickViewport
-            if (pickCenter) {
-                // Compute the pick point in OpenGL screen coordinates, rounding to the nearest whole pixel. Nothing can be picked
-                // if pick point is outside the WorldWindow's viewport.
-                val px = pickViewport.x + pickViewport.width / 2.0
-                val py = pickViewport.y + pickViewport.height / 2.0
-                if (viewport.contains(px, py)) {
-                    val pickRay = Line()
-                    if (engine.rayThroughScreenPoint(px, viewport.height - py, pickRay)) {
-                        frame.pickPoint = Vec2(px, py)
-                        frame.pickRay = pickRay
-                    }
-                }
-            }
-            frame.isPickMode = true
+            engine.setupPick(frame, pickedObjects, pickArea, pickCenter)
             renderFrame(frame)
         }
 

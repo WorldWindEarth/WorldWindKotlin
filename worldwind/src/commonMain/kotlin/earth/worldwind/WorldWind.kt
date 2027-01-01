@@ -623,7 +623,7 @@ open class WorldWind @JvmOverloads constructor(
         rc.projection.copy(frame.projection)
         rc.modelview.copy(frame.modelview)
         rc.modelviewProjection.setToMultiply(frame.projection, frame.modelview)
-        if (pickMode) rc.frustum.setToModelviewProjection(frame.projection, frame.modelview, frame.viewport, frame.pickViewport!!)
+        if (pickMode) setPickFrustum(frame)
         else rc.frustum.setToModelviewProjection(frame.projection, frame.modelview, frame.viewport)
 
         // Compute viewing distance and pixel size (for 3D view it will be done after terrain tessellation)
@@ -857,6 +857,41 @@ open class WorldWind @JvmOverloads constructor(
         )
     }
 
+    /**
+     * Prepares [frame] to pick [area] into [pickedObjects], reading the pixel in its middle first when [pickCenter] is
+     * true.
+     */
+    internal fun setupPick(frame: Frame, pickedObjects: PickedObjectList, area: PickArea, pickCenter: Boolean) {
+        frame.pickedObjects = pickedObjects
+        frame.pickViewport = area.viewport
+        if (pickCenter) {
+            val pickRay = Line()
+            if (rayThroughScreenPoint(area.center.x, viewport.height - area.center.y, pickRay)) {
+                frame.pickPoint = area.center
+                frame.pickRay = pickRay
+            }
+        }
+        frame.isPickMode = true
+    }
+
+    /**
+     * Sets the frustum for a pick. The bounds of a shape leave out the width of its lines, so the planes stand around a
+     * region wider than the pixels the pick reads. It ends at the edges of the window, as the shapes on the screen do.
+     * The screen bounds of icons and labels are exact and are tested against the frustum's viewport, which stays the
+     * pick viewport.
+     */
+    private fun setPickFrustum(frame: Frame) {
+        val pickViewport = frame.pickViewport!!
+        val margin = ceil(PICK_LINE_MARGIN * max(1f, densityFactor)).toInt()
+        val lineViewport = Viewport(
+            pickViewport.x - margin, pickViewport.y - margin,
+            pickViewport.width + margin * 2, pickViewport.height + margin * 2
+        ).apply { intersect(frame.viewport) }
+
+        rc.frustum.setToModelviewProjection(frame.projection, frame.modelview, frame.viewport, lineViewport)
+        rc.frustum.viewport.copy(pickViewport)
+    }
+
     protected open fun computeViewingTransform(projection: Matrix4, modelview: Matrix4) {
         viewCenterOffset(scratchCenter)
 
@@ -982,6 +1017,7 @@ open class WorldWind @JvmOverloads constructor(
 
     companion object {
         protected const val COLLISION_THRESHOLD = 10.0 // 10m above surface
+        private const val PICK_LINE_MARGIN = 8f // half the widest line that a pick finds by its edge, in dp
 
         private val listeners = SynchronizedList<EventListener>()
 

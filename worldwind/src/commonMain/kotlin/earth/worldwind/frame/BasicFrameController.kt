@@ -29,7 +29,7 @@ import earth.worldwind.util.kgl.GL_STENCIL_BUFFER_BIT
 import earth.worldwind.util.kgl.GL_TEXTURE0
 import earth.worldwind.util.kgl.GL_TRIANGLE_STRIP
 import earth.worldwind.util.kgl.KglFramebuffer
-import kotlin.math.roundToInt
+import kotlin.math.floor
 
 open class BasicFrameController: FrameController {
     override val lastTerrains = mutableMapOf<Globe.Offset, Terrain>()
@@ -295,8 +295,8 @@ open class BasicFrameController: FrameController {
         var objectFound = false
 
         dc.pickPoint?.let { pickPoint ->
-            val px = pickPoint.x.roundToInt()
-            val py = pickPoint.y.roundToInt()
+            val px = floor(pickPoint.x).toInt()
+            val py = floor(pickPoint.y).toInt()
 
             dc.pickFramebuffer.bindFramebuffer(dc)
             dc.readPixelColor(px, py, pickColor)
@@ -370,7 +370,7 @@ open class BasicFrameController: FrameController {
             if (pickDepths[i] >= FAR_DEPTH_THRESHOLD) continue
             topObject.cartesianPoint = Vec3().also {
                 invModelviewProjection.unProject(
-                    px.toDouble(), py.toDouble(), pickDepths[i].toDouble(), dc.viewport, it
+                    px + 0.5, py + 0.5, pickDepths[i].toDouble(), dc.viewport, it
                 )
             }
         }
