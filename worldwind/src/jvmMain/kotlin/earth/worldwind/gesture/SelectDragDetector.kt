@@ -124,7 +124,7 @@ open class SelectDragDetector(protected val wwd: WorldWindow) {
 
     protected open fun pick(event: MouseEvent) {
         val p = wwd.viewportCoordinates(event.x, event.y)
-        val pickList = runBlocking { wwd.pickAsync(p.x, p.y, 4.0, 4.0).await() }
+        val pickList = runBlocking { wwd.pickAsync(p.x - 2.0, p.y - 2.0, 4.0, 4.0).await() }
         val topPicked = pickList.topPickedObject
         val topObject = topPicked?.userObject
         val movable = topObject as? Movable

@@ -6,9 +6,7 @@ import com.jogamp.opengl.GLEventListener
 import com.jogamp.opengl.GLProfile
 import com.jogamp.opengl.awt.GLCanvas
 import earth.worldwind.frame.Frame
-import earth.worldwind.geom.Line
 import earth.worldwind.geom.Vec2
-import earth.worldwind.geom.Viewport
 import earth.worldwind.gesture.SelectDragDetector
 import earth.worldwind.render.RenderResourceCache
 import earth.worldwind.util.BasicPool
@@ -32,9 +30,6 @@ import java.awt.event.WindowEvent
 import java.util.LinkedList
 import javax.swing.JPanel
 import javax.swing.SwingUtilities
-import kotlin.math.ceil
-import kotlin.math.floor
-import kotlin.math.roundToInt
 
 /**
  * Provides a WorldWind window that implements a virtual globe inside the Swing view hierarchy.
@@ -236,28 +231,12 @@ open class WorldWindow @JvmOverloads constructor(
         val viewport = engine.viewport
         if (viewport.isEmpty) return CompletableDeferred(pickedObjects)
 
-        val pickViewport = if (width != 0.0 && height != 0.0) Viewport(
-            floor(x).toInt(), viewport.height - ceil(y + height).toInt(), ceil(width).toInt(), ceil(height).toInt()
-        ) else Viewport(x.roundToInt() - 1, viewport.height - y.roundToInt() - 1, 3, 3)
-        if (!pickViewport.intersect(viewport)) return CompletableDeferred(pickedObjects)
+        val pickArea = PickArea.of(x, y, width, height, viewport) ?: return CompletableDeferred(pickedObjects)
 
         val pickDeferred = CompletableDeferred<PickedObjectList>()
         Frame.obtain(framePool).let { frame ->
-            frame.pickedObjects = pickedObjects
             frame.pickDeferred = pickDeferred
-            frame.pickViewport = pickViewport
-            if (pickCenter) {
-                val px = pickViewport.x + pickViewport.width / 2.0
-                val py = pickViewport.y + pickViewport.height / 2.0
-                if (viewport.contains(px, py)) {
-                    val pickRay = Line()
-                    if (engine.rayThroughScreenPoint(px, viewport.height - py, pickRay)) {
-                        frame.pickPoint = Vec2(px, py)
-                        frame.pickRay = pickRay
-                    }
-                }
-            }
-            frame.isPickMode = true
+            engine.setupPick(frame, pickedObjects, pickArea, pickCenter)
             renderFrame(frame)
         }
 

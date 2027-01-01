@@ -149,7 +149,7 @@ open class SelectDragDetector(protected val wwd: WorldWindow) {
     }
 
     protected open fun pick(x: Double, y: Double) {
-        val pickList = wwd.pick(x.toFloat(), y.toFloat(), 8f, 8f)
+        val pickList = wwd.pick(x.toFloat() - 4f, y.toFloat() - 4f, 8f, 8f)
         val topPicked = pickList.topPickedObject
         val userObject = topPicked?.userObject
         val movable = userObject as? Movable

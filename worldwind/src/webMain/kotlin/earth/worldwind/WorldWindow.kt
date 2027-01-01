@@ -1,9 +1,7 @@
 package earth.worldwind
 
 import earth.worldwind.frame.Frame
-import earth.worldwind.geom.Line
 import earth.worldwind.geom.Vec2
-import earth.worldwind.geom.Viewport
 import earth.worldwind.gesture.SelectDragDetector
 import earth.worldwind.render.RenderResourceCache
 import earth.worldwind.util.Logger.ERROR
@@ -26,8 +24,6 @@ import org.w3c.dom.events.MouseEvent
 import kotlin.js.JsAny
 import kotlin.js.js
 import kotlin.js.unsafeCast
-import kotlin.math.ceil
-import kotlin.math.floor
 import kotlin.math.roundToInt
 
 /**
@@ -278,29 +274,11 @@ open class WorldWindow(
         val viewport = engine.viewport
         if (viewport.isEmpty) return pickedObjects
 
-        // Determine pick viewport
-        val pickViewport = if (width != 0.0 && height != 0.0) Viewport(
-            floor(x).toInt(), viewport.height - ceil(y + height).toInt(), ceil(width).toInt(), ceil(height).toInt()
-        ) else Viewport(x.roundToInt() - 1, viewport.height - y.roundToInt() - 1, 3, 3)
-        if (!pickViewport.intersect(viewport)) return pickedObjects
+        // Determine the pixels to read
+        val pickArea = PickArea.of(x, y, width, height, viewport) ?: return pickedObjects
 
         // Prepare pick frame
-        frame.pickedObjects = pickedObjects
-        frame.pickViewport = pickViewport
-        if (pickCenter) {
-            // Compute the pick point in OpenGL screen coordinates, rounding to the nearest whole pixel. Nothing can be picked
-            // if pick point is outside the WorldWindow's viewport.
-            val px = pickViewport.x + pickViewport.width / 2.0
-            val py = pickViewport.y + pickViewport.height / 2.0
-            if (viewport.contains(px, py)) {
-                val pickRay = Line()
-                if (engine.rayThroughScreenPoint(px, viewport.height - py, pickRay)) {
-                    frame.pickPoint = Vec2(px, py)
-                    frame.pickRay = pickRay
-                }
-            }
-        }
-        frame.isPickMode = true
+        engine.setupPick(frame, pickedObjects, pickArea, pickCenter)
         redrawFrame()
 
         return pickedObjects
