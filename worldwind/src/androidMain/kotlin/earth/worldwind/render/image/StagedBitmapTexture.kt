@@ -142,7 +142,7 @@ class StagedBitmapTexture private constructor(
     /** Anything that binds before the steps finished completes them at once, unless another GL context owns them. */
     override fun createTexture(dc: DrawContext) {
         // Each step advances; a failed allocation ends the upload, and another context taking it ends the loop.
-        while (canUploadStep(dc) && !uploadStep(dc)) Unit
+        while (canUploadStep(dc) && !uploadStep(dc)) { /* uploadStep does the work */ }
     }
 
     override fun bindTexture(dc: DrawContext): Boolean {

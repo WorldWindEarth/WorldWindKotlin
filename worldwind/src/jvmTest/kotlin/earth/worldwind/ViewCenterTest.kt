@@ -266,7 +266,7 @@ class ViewCenterTest {
                 val viewToWorld = Matrix4().invertOrthonormalMatrix(rc.modelview)
                 var sliceNear = 0.0
                 for (cascade in state.cascades) {
-                    val sliceFar = cascade.farViewDepth.toDouble()
+                    val sliceFar = cascade.farViewDepth
                     // The first slice starts at the fitted near distance, which is not published: check its far end only.
                     val depths = if (sliceNear > 0.0) listOf(sliceNear, sliceFar) else listOf(sliceFar)
                     for (depth in depths) for (x in listOf(-1.0, 1.0)) for (y in listOf(-1.0, 1.0)) {

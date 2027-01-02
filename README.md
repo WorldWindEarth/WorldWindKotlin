@@ -27,7 +27,7 @@ repositories {
 }
 
 dependencies {
-    implementation 'earth.worldwind:worldwind:2.2.3'
+    implementation 'earth.worldwind:worldwind:2.2.4'
 }
 ```
 

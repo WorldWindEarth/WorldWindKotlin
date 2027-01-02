@@ -57,10 +57,10 @@ internal class StringFormat(val format: String, val args: Array<out Any?>) {
     fun getLocalDateTime(index: Int): LocalDateTime {
         val t = notNullArg<Any>(index)
         return when(t) {
-            is Instant -> t.toLocalDateTime(TimeZone.currentSystemDefault())
+            is Instant -> t.toLocalDateTime(TimeZoneContext.System.currentTimeZone())
             is LocalDateTime -> t
             is LocalDate -> t.atTime(0,0,0)
-            else -> convertToInstant(t).toLocalDateTime(TimeZone.currentSystemDefault())
+            else -> convertToInstant(t).toLocalDateTime(TimeZoneContext.System.currentTimeZone())
         }
     }
 

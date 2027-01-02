@@ -104,21 +104,21 @@ internal class Specification(val parent: StringFormat, var index: Int) {
                 else if (time.hour > 12) "pm" else "am"
             }
             'z' -> {
-                val tz = TimeZone.currentSystemDefault()
-                tz.offsetAt(time.toInstant(tz)).toString().replace(":", "")
+                val tz = TimeZoneContext.System.currentTimeZone()
+                tz.offsetAt(time.toInstant(tz, TransitionHandler.USE_OFFSET_BEFORE)).toString().replace(":", "")
             }
             'Z' -> {
                 // There us yet no abbreviations like 'CET', so we put there string representation like +01:00
-                val tz = TimeZone.currentSystemDefault()
-                tz.offsetAt(time.toInstant(tz)).toString()
+                val tz = TimeZoneContext.System.currentTimeZone()
+                tz.offsetAt(time.toInstant(tz, TransitionHandler.USE_OFFSET_BEFORE)).toString()
             }
             's' -> {
-                val tz = TimeZone.currentSystemDefault()
-                time.toInstant(tz).epochSeconds.toString()
+                val tz = TimeZoneContext.System.currentTimeZone()
+                time.toInstant(tz, TransitionHandler.USE_OFFSET_BEFORE).epochSeconds.toString()
             }
             'Q' -> {
-                val tz = TimeZone.currentSystemDefault()
-                time.toInstant(tz).toEpochMilliseconds().toString()
+                val tz = TimeZoneContext.System.currentTimeZone()
+                time.toInstant(tz, TransitionHandler.USE_OFFSET_BEFORE).toEpochMilliseconds().toString()
             }
             // Date fields
             'B' -> getMonthName(time.month.number)
@@ -141,8 +141,8 @@ internal class Specification(val parent: StringFormat, var index: Int) {
             'F' -> "%tY-%1!tm-%1!td".format(time)
             'c' -> "%ta %1!tb %1!td %1!tT %1!tZ %1!tY".format(time)
             'O' -> {
-                val tz = TimeZone.currentSystemDefault()
-                val offset = tz.offsetAt(time.toInstant(tz)).toString()
+                val tz = TimeZoneContext.System.currentTimeZone()
+                val offset = tz.offsetAt(time.toInstant(tz, TransitionHandler.USE_OFFSET_BEFORE)).toString()
                 "%tFT%1!tT%s".format(time, offset)
             }
             '#' -> "%tY%1!tm%1!td%1!tH%1!tM%1!tS".format(time.toInstant(TimeZone.UTC))

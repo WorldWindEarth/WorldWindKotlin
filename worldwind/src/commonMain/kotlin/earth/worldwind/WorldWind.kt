@@ -26,7 +26,7 @@ import earth.worldwind.util.Logger
 import earth.worldwind.util.SunPosition
 import earth.worldwind.util.SynchronizedList
 import earth.worldwind.util.kgl.*
-import kotlinx.datetime.TimeZone
+import kotlinx.datetime.TimeZoneContext
 import kotlin.jvm.JvmOverloads
 import kotlin.jvm.JvmStatic
 import kotlin.math.*
@@ -186,7 +186,7 @@ open class WorldWind @JvmOverloads constructor(
 
     init {
         // Initialize default camera location based on user time zone
-        val initLocation = Location.fromTimeZone(TimeZone.currentSystemDefault())
+        val initLocation = Location.fromTimeZone(TimeZoneContext.System.currentTimeZone())
         // Fit globe to screen vertically with 10% margin.
         val initAltitude = distanceToViewGlobeExtents * 1.1
         camera.position.set(initLocation.latitude, initLocation.longitude, initAltitude)
