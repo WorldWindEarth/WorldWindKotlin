@@ -1,5 +1,6 @@
 package earth.worldwind.draw
 
+import earth.worldwind.WorldWind
 import earth.worldwind.geom.Matrix3
 import earth.worldwind.geom.Matrix4
 import earth.worldwind.geom.Sector
@@ -12,6 +13,8 @@ import earth.worldwind.util.Pool
 import earth.worldwind.util.kgl.*
 import kotlin.jvm.JvmStatic
 import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
 
 open class DrawableSurfaceShape protected constructor(): Drawable {
     var offset = Globe.Offset.Center
@@ -31,6 +34,7 @@ open class DrawableSurfaceShape protected constructor(): Drawable {
     private val textureMvpMatrix = Matrix4()
     private val modelMatrix = Matrix4()
     private val filteredShapes = ArrayList<DrawableSurfaceShape>()
+    private val changedTiles = ArrayList<SurfaceTileTexture>()
 
     companion object {
         val KEY = DrawableSurfaceShape::class
@@ -75,6 +79,10 @@ open class DrawableSurfaceShape protected constructor(): Drawable {
         /** Odd, so the group's part of the key is one to one; a group has far fewer batches than this. */
         private const val BATCH_SPAN = 8191
         private val OFFSETS = Globe.Offset.entries.size
+        /** Part of a tile that may be uncovered: shapes reach a little over their vector tile's edge. */
+        private const val COVERAGE_TOLERANCE = 0.001
+        /** Most sectors a shape's cover is added up from, which bounds the cost of tiles with many small shapes. */
+        internal const val MAX_COVERAGE = 64
     }
 
     override fun recycle() {
@@ -116,6 +124,9 @@ open class DrawableSurfaceShape protected constructor(): Drawable {
             // Number the batches that use the tile cache among their group's, in the order the frame draws them.
             batch = if (!dc.isPickMode && !isDynamic) dc.nextSurfaceShapeBatch(batchGroup) else 0
 
+            // Choose the tiles to update in this frame if there are more than it may.
+            if (!dc.isPickMode && !isDynamic) deferTileUpdates(dc)
+
             // Draw the accumulated shapes on each drawable terrain.
             for (idx in 0 until dc.drawableTerrainCount) {
                 // Get the drawable terrain associated with the draw context.
@@ -136,6 +147,116 @@ open class DrawableSurfaceShape protected constructor(): Drawable {
             dc.gl.disableVertexAttribArray(2 /*vertexTexCoord*/)
             dc.gl.disableVertexAttribArray(3 /*vertexTexCoord*/)
         }
+    }
+
+    /**
+     * Of the terrain tiles whose shapes changed, picks those this frame composites again, at most
+     * [DrawContext.maxSurfaceShapeUpdates] less those that cannot wait, and marks the others to keep their texture.
+     */
+    private fun deferTileUpdates(dc: DrawContext) {
+        if (dc.maxSurfaceShapeUpdates == Int.MAX_VALUE) return // no tile waits, so there is nothing to choose
+        var mustUpdate = 0
+        val batchCount = dc.surfaceShapeBatchCount(batchGroup)
+        changedTiles.clear()
+        for (idx in 0 until dc.drawableTerrainCount) {
+            val terrain = dc.getDrawableTerrain(idx)
+            if (!filterShapes(dc, terrain)) continue
+            val cached = dc.surfaceShapeTiles[tileKey(terrain.sector, terrain.offset, batchGroup, batch)]
+            if (cached == null) { mustUpdate++; continue }
+            cached.isDeferred = false
+            if (cached.contentHash != contentHash()) {
+                if (!areBuffersLoaded()) continue
+                // When batches come or go, the others' numbers shift and the texture may be another batch's. A texture
+                // with a hole where a shape is now would show what is under the shapes. One the last frame did not
+                // draw comes back into view, and would show shapes that may have gone long ago.
+                val wasDrawnLastFrame = cached.lastFrame >= dc.surfaceShapeFrame - 1
+                if (wasDrawnLastFrame && cached.batchCount == batchCount && isCovered(terrain.sector, cached)) {
+                    changedTiles.add(cached)
+                } else mustUpdate++
+            } else {
+                cached.framesDeferred = 0
+                cached.batchCount = batchCount
+            }
+        }
+        filteredShapes.clear()
+        val allowed = (dc.maxSurfaceShapeUpdates - dc.surfaceShapeUpdates - mustUpdate).coerceAtLeast(1)
+        if (changedTiles.size > allowed) {
+            changedTiles.sortByDescending { it.framesDeferred } // stable: the nearer tile first among equals
+            for (idx in allowed until changedTiles.size) {
+                val tile = changedTiles[idx]
+                tile.isDeferred = true
+                tile.framesDeferred++
+            }
+            WorldWind.requestRedraw() // the deferred tiles are due in the next frames
+        }
+        changedTiles.clear()
+    }
+
+    /** Collects in [filteredShapes] the batch's shapes on the [terrain] tile; false if there are none. */
+    private fun filterShapes(dc: DrawContext, terrain: DrawableTerrain): Boolean {
+        filteredShapes.clear()
+        for (idx in dc.scratchList.indices) {
+            val shape = dc.scratchList[idx] as DrawableSurfaceShape
+            if (shape.offset == terrain.offset && shape.sector.intersectsOrNextTo(terrain.sector)) filteredShapes.add(shape)
+        }
+        return filteredShapes.isNotEmpty()
+    }
+
+    /**
+     * Whether what [cached] shows covers the parts of all [filteredShapes] on the [tile]. The sectors of a vector tile
+     * layer do not overlap, which makes this exact; where they do overlap it may miss a gap, which then lasts a few
+     * frames. With more than [MAX_COVERAGE] sectors it may find a gap where there is none, and the tile does not wait.
+     */
+    private fun isCovered(tile: Sector, cached: SurfaceTileTexture): Boolean {
+        val coverage = cached.coverage
+        val tolerance = tile.deltaLatitude.inDegrees * tile.deltaLongitude.inDegrees * COVERAGE_TOLERANCE
+        for (idx in filteredShapes.indices) {
+            val shape = filteredShapes[idx].sector
+            if (cached.moreCoverage.isNotEmpty() && shape in cached.moreCoverage) continue
+            var uncovered = overlapArea(shape, tile, tile)
+            var i = 0
+            while (uncovered > tolerance && i < coverage.size) uncovered -= overlapArea(shape, tile, coverage[i++])
+            if (uncovered > tolerance) return false
+        }
+        return true
+    }
+
+    private fun overlapArea(a: Sector, b: Sector, c: Sector): Double {
+        val height = min(min(a.maxLatitude.inDegrees, b.maxLatitude.inDegrees), c.maxLatitude.inDegrees) -
+            max(max(a.minLatitude.inDegrees, b.minLatitude.inDegrees), c.minLatitude.inDegrees)
+        val width = min(min(a.maxLongitude.inDegrees, b.maxLongitude.inDegrees), c.maxLongitude.inDegrees) -
+            max(max(a.minLongitude.inDegrees, b.minLongitude.inDegrees), c.minLongitude.inDegrees)
+        return if (height > 0.0 && width > 0.0) height * width else 0.0
+    }
+
+    /** Records the sectors of [filteredShapes] in the [tile], leaving out those inside another of its coverage. */
+    private fun recordCoverage(tile: SurfaceTileTexture) {
+        val coverage = tile.coverage
+        for (idx in filteredShapes.indices) {
+            val sector = filteredShapes[idx].sector
+            var isInside = false
+            for (i in coverage.indices) if (coverage[i].contains(sector)) { isInside = true; break }
+            if (isInside) continue
+            for (i in coverage.indices.reversed()) if (sector.contains(coverage[i])) coverage.removeAt(i)
+            // Copied, as the drawable is recycled with its sector.
+            if (coverage.size < MAX_COVERAGE) coverage.add(Sector(sector))
+            else if (sector !in tile.moreCoverage) tile.moreCoverage.add(Sector(sector))
+        }
+    }
+
+    private fun contentHash(): Int {
+        var result = 0
+        for (idx in filteredShapes.indices) result = 31 * result + filteredShapes[idx].textureHash()
+        return result
+    }
+
+    /** Whether the geometry of all [filteredShapes] has uploaded; those not uploaded yet would be left out. */
+    private fun areBuffersLoaded(): Boolean {
+        for (idx in filteredShapes.indices) {
+            val state = filteredShapes[idx].drawState
+            if (state.vertexBuffer?.isLoaded() == false || state.elementBuffer?.isLoaded() == false) return false
+        }
+        return true
     }
 
     protected open fun textureHash(): Int {
@@ -161,22 +282,11 @@ open class DrawableSurfaceShape protected constructor(): Drawable {
 
         // Filter shapes that intersect current terrain tile and globe offset
         val scratchList = filteredShapes
-        scratchList.clear()
-        for (idx in dc.scratchList.indices) {
-            val shape = dc.scratchList[idx] as DrawableSurfaceShape
-            if (shape.offset == terrain.offset && shape.sector.intersectsOrNextTo(terrainSector)) scratchList.add(shape)
-        }
-        if (scratchList.isEmpty()) return null // Nothing to draw
+        if (!filterShapes(dc, terrain)) return null // Nothing to draw
 
         // Whether every intersecting shape's geometry buffer has uploaded (a not-yet-uploaded shape is
         // skipped by the draw loop below, leaving the base layer showing through where it should paint).
-        var allBuffersLoaded = true
-        for (idx in scratchList.indices) {
-            val ds = scratchList[idx].drawState
-            if (ds.vertexBuffer?.isLoaded() == false || ds.elementBuffer?.isLoaded() == false) {
-                allBuffersLoaded = false; break
-            }
-        }
+        val allBuffersLoaded = areBuffersLoaded()
 
         // Per-terrain-tile RTT cache, keyed by the tile (sector + globe offset) and the batch's place among
         // its group's batches in the frame, NOT by tile+shapes, and
@@ -189,10 +299,15 @@ open class DrawableSurfaceShape protected constructor(): Drawable {
         val tileKey = tileKey(terrainSector, terrain.offset, batchGroup, batch)
         var contentHash = 0
         if (useCache) {
-            for (idx in scratchList.indices) contentHash = 31 * contentHash + scratchList[idx].textureHash()
+            contentHash = contentHash()
             dc.surfaceShapeTiles[tileKey]?.let { cached ->
-                if (cached.contentHash == contentHash) return cached.texture // up to date for this tile
-                if (!allBuffersLoaded) return cached.texture                 // reassembling → keep last good
+                val isKept = cached.contentHash == contentHash // up to date for this tile
+                    || !allBuffersLoaded // reassembling → keep last good
+                    || cached.isDeferred && dc.maxSurfaceShapeUpdates != Int.MAX_VALUE // updated in a later frame
+                if (isKept) {
+                    cached.lastFrame = dc.surfaceShapeFrame
+                    return cached.texture
+                }
             }
         }
         // Only a complete render (all buffers uploaded) yields a storable texture; pick / dynamic / partial
@@ -316,7 +431,14 @@ open class DrawableSurfaceShape protected constructor(): Drawable {
             // Resolve MSAA into the single-sample texture the terrain sampler reads from.
             // No-op on the WebGL1 fallback (we already drew into `framebuffer` directly).
             multisampleFramebuffer?.resolveTo(dc, framebuffer)
-            if (cacheable) dc.surfaceShapeTiles.put(tileKey, SurfaceTileTexture(texture, contentHash), texture.byteCount)
+            if (cacheable) {
+                val tile = SurfaceTileTexture(texture, contentHash)
+                tile.batchCount = dc.surfaceShapeBatchCount(batchGroup)
+                tile.lastFrame = dc.surfaceShapeFrame
+                recordCoverage(tile)
+                dc.surfaceShapeTiles.put(tileKey, tile, texture.byteCount)
+                dc.surfaceShapeUpdates++
+            }
         } finally {
             if (cacheable) framebuffer.attachTexture(dc, colorAttachment, GL_COLOR_ATTACHMENT0)
             dc.bindFramebuffer(previousFramebuffer)
